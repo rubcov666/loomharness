@@ -6,7 +6,7 @@
 
 `userHookFile` shows declarations in the user's `hooks.json` even if Codex CLI is unavailable. `lastHook` is the last recorded event in UTC for this directory and session. `null` means none was observed. Startup, user prompts, stops and checked actions are recorded. Routine tools take a fast path. Records include only the event, client, time, working directory and session ID.
 
-For installation or reactivation, run `harness.py setup --cli CLIENT` from the project. It returns a selectable question if the project or the client's native handlers need attention. The report includes the saved project choice, the required host step and argument arrays for recording the user's choice.
+For installation or reactivation, run `harness.py setup --cli CLIENT` from the project. It returns a selectable question if the project or the client's native handlers need attention. Once the user agrees, `enableArgv` saves the project choice and enables the installed LoomHarness handlers in Codex. Start using `skillPath` in the current chat. Use `trustReview` for the remaining approval and `doctor` to verify the resulting state and callbacks.
 
 If Codex runs on macOS or Linux and the project runs on Windows, diagnostics can be run on each participating host. Restrict operations to the hosts authorized for the task. The local LoomHarness Windows SSH client needs OpenSSH with a verified host key and a remote `python`. Run it from the relevant chat to forward its session ID.
 

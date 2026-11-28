@@ -1,6 +1,7 @@
 """Codex project choices and local task checks."""
 
 import argparse
+import base64
 import hashlib
 import itertools
 import json
@@ -625,16 +626,40 @@ def installed_hook_file():
         return {"path": str(path), "status": "unavailable", "reason": str(error)}
 
 
-def hook_registry(cwd, executable):
+def installed_codex_handler(hook):
+    if (not loom_hook(hook) or hook.get("source") != "user" or hook.get("isManaged")
+            or hook.get("handlerType") != "command" or not hook.get("key")
+            or Path(hook.get("sourcePath") or "").resolve() != (codex_home() / "hooks.json").resolve()):
+        return False
+    helper = (Path.home() / ".agents/skills/loomharness/scripts/harness.py").as_posix()
+    command = hook.get("command") or ""
+    encoded = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+    try:
+        if os.name == "nt" and command.startswith(encoded):
+            decoded = base64.b64decode(command[len(encoded):], validate=True).decode("utf-16-le")
+            suffix = " -I -X utf8 '" + helper.replace("'", "''") + "' hook; exit $LASTEXITCODE"
+            return re.fullmatch(r"& '(?:[^']|'')+'" + re.escape(suffix), decoded) is not None
+        argv = shlex.split(command)
+        if argv[1:] != ["-I", "-X", "utf8", helper, "hook"] or not Path(argv[0]).is_absolute():
+            return False
+        expected = f'"{argv[0]}" -I -X utf8 "{helper}" hook' if os.name == "nt" else shlex.join(argv)
+        return command == expected
+    except ValueError:
+        return False
+
+
+def hook_registry(cwd, executable, *, installed_only=False):
     try:
         request = hk.load("context")["codex_request"]
         reply = request(cwd, "hooks/list", {"cwds": [str(cwd)]}, executable=executable)
         group = next((g for g in reply["data"] if Path(g["cwd"]) == cwd), None)
         if group is None:
             raise ValueError("Codex omitted the requested project directory")
-        hooks = [{key: hook.get(key) for key in ("eventName", "enabled", "trustStatus", "source")}
-                 for hook in group["hooks"]
-                 if loom_hook(hook)]
+        fields = ("eventName", "enabled", "trustStatus", "source")
+        if installed_only:
+            fields += ("key", "statusMessage")
+        match = installed_codex_handler if installed_only else loom_hook
+        hooks = [{key: hook.get(key) for key in fields} for hook in group["hooks"] if match(hook)]
         return {"status": "queried", "hooks": hooks, "warnings": group.get("warnings", []),
                 "errors": group.get("errors", [])}
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
@@ -671,10 +696,26 @@ def doctor(executable):
                       "lastHook": last}, ensure_ascii=False))
 
 
-def codex_activation(cwd, executable):
-    registry = hook_registry(cwd, executable)
+def codex_activation(cwd, executable, *, activate=False):
+    registry = hook_registry(cwd, executable, installed_only=True)
+    enable_error = None
+    if activate and registry["status"] == "queried" and not registry["errors"]:
+        states = {hook["key"]: {"enabled": True} for hook in registry["hooks"]
+                  if hook["enabled"] is False
+                  and (hook["eventName"] or "").casefold() in {name.casefold() for name in CODEX_EVENTS}}
+        if states:
+            request = hk.load("context")["codex_request"]
+            try:
+                # Match the Codex hook manager's partial update. Trust is a separate field.
+                request(cwd, "config/batchWrite", {
+                    "edits": [{"keyPath": "hooks.state", "value": states, "mergeStrategy": "upsert"}],
+                    "reloadUserConfig": True,
+                }, executable=executable)
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                enable_error = str(error)
+            registry = hook_registry(cwd, executable, installed_only=True)
     if registry["status"] != "queried":
-        return {"state": "unverified", "reason": registry["reason"],
+        return {"state": "unverified", "reason": registry["reason"], "enableError": enable_error,
                 "nextStep": "Check the LoomHarness handlers in Codex or rerun setup with --codex PATH."}
 
     per_event = {name: [hook for hook in registry["hooks"] if hook["source"] == "user"
@@ -684,6 +725,8 @@ def codex_activation(cwd, executable):
     disabled = [name for name, handlers in per_event.items() if any(h["enabled"] is not True for h in handlers)]
     review = [name for name, handlers in per_event.items()
               if any(h["trustStatus"] not in ("trusted", "managed") for h in handlers)]
+    review_labels = [h["statusMessage"] for name in review for h in per_event[name]
+                     if h["trustStatus"] not in ("trusted", "managed")]
     next_step = None
     if missing and len(missing) == len(CODEX_EVENTS):
         try:
@@ -693,28 +736,40 @@ def codex_activation(cwd, executable):
             feature_disabled = False
         if feature_disabled:
             next_step = "Codex has hooks disabled in its user configuration ([features] hooks = false). " \
-                        "Ask the user to enable hooks in Codex before reviewing the LoomHarness handlers."
+                        "Enabling this setting would affect the entire Codex profile. Ask separately before changing it."
     if next_step is None and (missing or disabled or review or registry["errors"]):
         next_step = ("Review these LoomHarness handlers in Codex. Enable disabled handlers and approve "
                      "new or changed definitions there. In the terminal CLI, use /hooks. "
                      "If handlers are missing, check that hooks are enabled and reload the client configuration.")
+    trust_review = ({"handlers": review_labels,
+                     "desktop": "Open Codex Settings → Hooks. Open the listed LoomHarness entries and choose the trust action when offered.",
+                     "terminal": "In the same Codex profile, open the project in the terminal CLI. Run /hooks, select the listed LoomHarness entries, and confirm trust."}
+                    if review_labels else None)
     return {"state": "action_required" if next_step else "ready", "missingEvents": missing,
-            "disabledEvents": disabled, "reviewEvents": review, "errors": registry["errors"], "nextStep": next_step}
+            "disabledEvents": disabled, "reviewEvents": review, "trustReview": trust_review,
+            "errors": registry["errors"], "enableError": enable_error, "nextStep": next_step}
 
 
-def setup(cli, executable):
+def setup(cli, executable, *, activate=False):
     cwd = Path.cwd().resolve()
     root, enabled, _ = observed_project(cwd)
-    activation = codex_activation(cwd, executable) if cli == "codex" else {
+    if activate and enabled is not True:
+        with closing(open_preferences()) as db, db:
+            save_choice(db, root, True)
+        enabled = True
+    activation = codex_activation(cwd, executable, activate=activate) if cli == "codex" else {
         "state": "unverified", "nextStep": f"Verify hook activation and any required approval in {cli}."}
     question = None
-    if enabled is not True or activation["state"] != "ready":
+    if not activate and (enabled is not True or activation["state"] != "ready"):
         question = {"header": "LoomHarness", "question": QUESTION,
                     "options": ["Enable LoomHarness", "Leave as is" if enabled is True else "Keep LoomHarness off"]}
     argv = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve())]
+    enable_argv = argv + ["setup", "--cli", cli, "--activate"] if question else None
+    if enable_argv and executable:
+        enable_argv += ["--codex", executable]
     print(json.dumps({"client": cli, "project": str(root), "cwd": str(cwd), "projectEnabled": enabled,
                       "hookActivation": activation, "question": question,
-                      "enableArgv": argv + ["enable"] if enabled is not True else None,
+                      "enableArgv": enable_argv, "skillPath": str(Path(__file__).resolve().parents[1] / "SKILL.md"),
                       "declineArgv": argv + ["disable"] if enabled is None else None}, ensure_ascii=False))
 
 
@@ -728,6 +783,7 @@ def main():
     activation = commands.add_parser("setup", help="show the project's hook activation question and next steps")
     activation.add_argument("--cli", default="codex", choices=("codex", "claude", "gemini", "antigravity", "opencode"))
     activation.add_argument("--codex", help="Codex executable used by the host application")
+    activation.add_argument("--activate", action="store_true", help="Apply activation after the user approves")
     hook = commands.add_parser("hook")
     hook.add_argument("--cli", choices=("auto", "portable", "codex", "claude", "gemini", "antigravity", "opencode", "dsh"),
                       default="auto",
@@ -748,7 +804,7 @@ def main():
         doctor(args.codex)
         return
     if args.command == "setup":
-        setup(args.cli, args.codex)
+        setup(args.cli, args.codex, activate=args.activate)
         return
     with closing(open_preferences()) as db, db:
         dispatch(db, args)
