@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from contextlib import contextmanager
 from unittest.mock import patch
 
@@ -158,7 +159,7 @@ def check_homebrew_interpreter(base):
 
 
 def check_reinstall_activation(base, check_registry):
-    home, project = base / "home", base / "existing project"
+    home, project = base / "home $activation", base / "existing project"
     project.mkdir(parents=True)
     codex_home = home / ".codex"
     env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(codex_home),
@@ -186,18 +187,29 @@ def check_reinstall_activation(base, check_registry):
 
     config = codex_home / "config.toml"
     if check_registry:
+        hook_file = codex_home / "hooks.json"
+        registrations = json.loads(hook_file.read_text(encoding="utf8"))
+        registrations["hooks"]["SessionStart"].append({"hooks": [{
+            "type": "command", "command": "echo unrelated", "statusMessage": "LoomHarness · unrelated fixture",
+        }]})
+        hook_file.write_text(json.dumps(registrations), encoding="utf8")
         request = runpy.run_path(str(REPO / "loomharness/scripts/context.py"))["codex_request"]
         with patch.dict(os.environ, env, clear=True):
             hooks = request(project, "hooks/list", {"cwds": [str(project)]})["data"][0]["hooks"]
+        unrelated = next(h for h in hooks if h["command"] == "echo unrelated")
+        start = next(h for h in hooks if h["eventName"] == "sessionStart" and h != unrelated)
+        stop = next(h for h in hooks if h["eventName"] == "stop")
 
-        def hook_settings(disable_start):
-            return "\n".join(
-                f'[hooks.state.{json.dumps(hook["key"], ensure_ascii=False)}]\n'
-                f'trusted_hash = {json.dumps(hook["currentHash"])}\n'
-                f'enabled = {str(not (disable_start and hook["eventName"] == "sessionStart")).lower()}\n'
-                for hook in hooks)
+        def hook_settings(disabled, awaiting_trust):
+            rows = []
+            for hook in hooks:
+                key = json.dumps(hook["key"], ensure_ascii=False)
+                rows.append(f'[hooks.state.{key}]\nenabled = {str(hook not in disabled).lower()}')
+                if hook not in awaiting_trust:
+                    rows.append(f'trusted_hash = {json.dumps(hook["currentHash"])}')
+            return "\n".join(rows) + "\n"
 
-        disabled_settings = hook_settings(True)
+        disabled_settings = hook_settings([start, stop, unrelated], [stop])
         config.write_text(disabled_settings, encoding="utf8")
 
     helper.unlink()
@@ -205,21 +217,31 @@ def check_reinstall_activation(base, check_registry):
     assert helper.is_file() and repaired["projectEnabled"] is False and repaired["question"] is not None
     assert repaired["declineArgv"] is None
     if check_registry:
-        assert repaired["hookActivation"]["disabledEvents"] == ["SessionStart"], repaired
+        assert repaired["hookActivation"]["disabledEvents"] == ["SessionStart", "Stop"], repaired
         assert config.read_text(encoding="utf8") == disabled_settings
 
-    run(repaired["enableArgv"])
+    applied = json.loads(run(repaired["enableArgv"]))
+    assert applied["projectEnabled"] is True and applied["question"] is None
+    assert Path(applied["skillPath"]).is_file()
     if check_registry:
-        waiting = setup()
-        assert waiting["projectEnabled"] is True and waiting["question"] is not None
-        assert waiting["hookActivation"]["disabledEvents"] == ["SessionStart"], waiting
-        config.write_text(hook_settings(False), encoding="utf8")
+        result = applied["hookActivation"]
+        assert result["disabledEvents"] == [] and result["reviewEvents"] == ["Stop"], applied
+        assert result["trustReview"]["handlers"] == [stop["statusMessage"]]
+        assert "Settings → Hooks" in result["trustReview"]["desktop"] and "/hooks" in result["trustReview"]["terminal"]
+        before = tomllib.loads(disabled_settings)["hooks"]["state"]
+        after = tomllib.loads(config.read_text(encoding="utf8"))["hooks"]["state"]
+        assert after == {key: dict(state, enabled=True) if key in (start["key"], stop["key"]) else state
+                         for key, state in before.items()}
+        config.write_text(hook_settings([unrelated], []), encoding="utf8")
         ready = setup()
         assert ready["hookActivation"]["state"] == "ready" and ready["question"] is None
-        config.write_text("[features]\nhooks = false\n", encoding="utf8")
+        feature_disabled = "[features]\nhooks = false\n"
+        config.write_text(feature_disabled, encoding="utf8")
         stopped = setup()
         assert stopped["hookActivation"]["state"] == "action_required" and stopped["question"] is not None
         assert "hooks = false" in stopped["hookActivation"]["nextStep"], stopped
+        assert json.loads(run(stopped["enableArgv"]))["hookActivation"]["state"] == "action_required"
+        assert config.read_text(encoding="utf8") == feature_disabled
 
     unavailable = setup("--codex", str(base / "absent-codex"))
     assert unavailable["projectEnabled"] is True and unavailable["question"] is not None
