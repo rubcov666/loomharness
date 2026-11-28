@@ -1,11 +1,13 @@
 """Install the LoomHarness skill and its lifecycle hooks on Windows, macOS or Linux.
 
-Usage: python -X utf8 install.py [--cli codex|claude|gemini|antigravity|all]
+Usage: python -X utf8 install.py [--cli CLIENT] [--project DIRECTORY]
 
 By default, register hooks for Codex CLI. --cli all registers hooks for
 supported clients with existing configuration directories on this computer.
+Use --project to report the hook activation choice for that working directory.
 """
 
+import argparse
 import base64
 import hashlib
 import json
@@ -13,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 import tempfile
 
@@ -31,7 +34,7 @@ FILES = ("references/helper.md", "references/context.md", "references/verificati
 PREVIOUS_RELEASES = {
     "scripts/model_policy.py": {"9816ed1220283a3ed5134ca41117d7c290c95f99d1e9a19166639fd9cf1f7c99", "a46df1815dfeb3dc7ae441e94482db313b8138527601eb417a30bbd7baa2e59b"},
     "scripts/records.py": {"381aed416ab85e7ae32a3ffb68ecacac0012aec3f6d5ba9b5da867e9dda8b00d"},
-    "references/helper.md": {"4b01c2772775d5c4a5230c9420c682c7fa541468764eb17fd636e71c55fdb497", "0a0ac95c21d6b0d30d999c324b697beaabb6ed440786acd2f66d22bdfdaa278f", "63eee6f7d8c5e36b8185d784c23821f0435ef1c905473a6a834c1ced119b6df1", "258eed8adc5d5485bb1c20aff5966f039137f1027513b738a1dd3b42de832560", "e6fc6b2bc2d059e79036e00f4954819c6bbfab051be33d758b8aea7744e764df", "a7dc383f6a815688ca058df15717cb58e8c7d92bef918bb831fe54c42048e4ff", "0ea93631ee71dea07b516e880d796706b5232afae93b6c6e26d70750276d8e97",
+    "references/helper.md": {"278366be9aec86dad6cf094643907aadf9de65b160fe85b297005dd0ad078373", "4b01c2772775d5c4a5230c9420c682c7fa541468764eb17fd636e71c55fdb497", "0a0ac95c21d6b0d30d999c324b697beaabb6ed440786acd2f66d22bdfdaa278f", "63eee6f7d8c5e36b8185d784c23821f0435ef1c905473a6a834c1ced119b6df1", "258eed8adc5d5485bb1c20aff5966f039137f1027513b738a1dd3b42de832560", "e6fc6b2bc2d059e79036e00f4954819c6bbfab051be33d758b8aea7744e764df", "a7dc383f6a815688ca058df15717cb58e8c7d92bef918bb831fe54c42048e4ff", "0ea93631ee71dea07b516e880d796706b5232afae93b6c6e26d70750276d8e97",
                             "465556f052a223acd8377a6c49722a7e7f31d3d90c94822ccc19d2dbe0ec084e",
                             "e73995cf2977327a66c47025db133a12df40d1c26ada7ebb23f1eb9c91c8d8b7",
                             "f9036665c6a0749bd1cfbd7d385e35e47a3a4525ed1c2d67bacb5e16cbb3091a"},
@@ -47,7 +50,7 @@ PREVIOUS_RELEASES = {
                                   "c0470693f63aa29bef2057a7fdd32f3b11cabb21a3d448683d5ac73ad645d0ae"},
     "agents/openai.yaml": {"b7a543d351c4fa21113c00c2ac668e659c127e1626df43b93fccc118af431e90", "c4add2e8187fe46b3e8acca5bc6ae976c98944ee6792806f8055519b7d53c83f", "9a562933e95b99076c31db0c0c2b1cd8a3ed2d7e2a5e1870dcb77d6eb06fdb50", "b062ab88ac87ae418a1e86929b09b5d89e77abd30f3417efc0ca8cf0f871b5b5", "8fbcae54d22245912bd595847aa17417c20ae374b8367bf4a03ee01afe67ccd1",
                           "de0e5cf137c573e71fc0f592b9c3627e922f521d21b8f6d86748c03e8532d3df"},
-    "scripts/harness.py": {"67942324e4bab3d99985afc4944acbcc083c7f479dc832ded436eda59d40afd4", "ee6625c358cb5c25ffbd68ca00196ae31466e18b906b3755592a96df07b0071b", "4dd55626bc5a758bb6d217bcb2e136cfc41088946c4ae18f6cda8c6c912c54c5", "3a79b1d1312137921e95e1448013492730081cf74d6fd9fafbc3fb08b9c5bd95", "9a5cbaada3a941c90cbf6b0a37ee99fb25d0e32cd1908dcb2be029f760dc867f", "8965c6256e7c49d52556b4431987642d6efd83ea46b07b3fcd9eb4f2fff29655", "db0393519c46f9ce7ea4b6e032c7c4248b86b7698163b63ce38a5c49b9950015", "63856042f45d146b8bbeaed7fd354ce562ef6bc1319db50f79f3b93e88622948", "5a20c7dc77abce34f0f93be93194e3c87c35a186ecce3ad3995a7274313ce57a", "511a5fe62e2d7a8874bbc0ca5ef1f5fdf8acca2e0b2e0831d7d57538bb23deb6", "aab570cb85d0606203b1a7743022902841b629797b2427c6857c7a1c98cfdcc0", "74f939d67e9880a84d526491d5ee0523709bed2d43b5a78071e00b8f4f135d3c", "1ad9e9f3dff84d16f3cc8262fb8041ad1ba08ec593e887f2dc83f07109b9d884",
+    "scripts/harness.py": {"83d74b3cbf7e44ea49ff8807ca809229e250450f5bc4c0be16834c3d24a484ee", "67942324e4bab3d99985afc4944acbcc083c7f479dc832ded436eda59d40afd4", "ee6625c358cb5c25ffbd68ca00196ae31466e18b906b3755592a96df07b0071b", "4dd55626bc5a758bb6d217bcb2e136cfc41088946c4ae18f6cda8c6c912c54c5", "3a79b1d1312137921e95e1448013492730081cf74d6fd9fafbc3fb08b9c5bd95", "9a5cbaada3a941c90cbf6b0a37ee99fb25d0e32cd1908dcb2be029f760dc867f", "8965c6256e7c49d52556b4431987642d6efd83ea46b07b3fcd9eb4f2fff29655", "db0393519c46f9ce7ea4b6e032c7c4248b86b7698163b63ce38a5c49b9950015", "63856042f45d146b8bbeaed7fd354ce562ef6bc1319db50f79f3b93e88622948", "5a20c7dc77abce34f0f93be93194e3c87c35a186ecce3ad3995a7274313ce57a", "511a5fe62e2d7a8874bbc0ca5ef1f5fdf8acca2e0b2e0831d7d57538bb23deb6", "aab570cb85d0606203b1a7743022902841b629797b2427c6857c7a1c98cfdcc0", "74f939d67e9880a84d526491d5ee0523709bed2d43b5a78071e00b8f4f135d3c", "1ad9e9f3dff84d16f3cc8262fb8041ad1ba08ec593e887f2dc83f07109b9d884",
                           "1caaeb23887c313d48df438d206206b63379b7d49a8138dd8cf37e2818852287",
                           "1e823e21dba365c2b4df45938ac226c2471449f4d48aba62ba05aea62851062e",
                           "30586cd3d5d950f2967f72979fc8493d7877945150dd272a94e2343f160ab7e6",
@@ -171,7 +174,7 @@ PREVIOUS_RELEASES = {
                                "bb7de917441341aad8e97701d92c5c31baadc746113027b887fc390fb44350f6"},
     "references/commands.md": {"e9069017948107d4e3b436d6a4f5247a41032437d6db094cc97e8676110eacfe", "d549fafbac4cd6e2bc121c5bef6b07d000e98abc7b23d21006b5bf538dfa5ca7", "b3e7d7861b3dd85faae234e7da8cb43d792083ba016667668bf79a8cccc78859", "96a0a6c59a2cc9354194018758ce17a84130bf84016fdf59aa64dae1d3ff9d28",
                               "96a0a6c59a2cc9354194018758ce17a84130bf84016fdf59aa64dae1d3ff9d28"},
-    "SKILL.md": {"5cb082962f4bef8ff1404c81e167dc224c584ef85df29951668d0ed45d3bc0ec", "d91897ce9134b94a0d33d9dcd9ad0c10357763352f78c79d4b0f2a02f3a5b23f", "f45847423d73adca4190c08d8c3f9e3666c64c57e15a0f280201f6c41fac43af", "3e0b37491cdc784038f7ee04b7befa6e954457f2811b0f306ef9e2c80bad1f5e", "e72e312b777e578c2a0407b19c1405e2038a9cf19f88231fac70ba6422bf0c67", "88eff5e7ac5a2e2406a10215809f713da19dfd39d3e303544fa2355609d2a1d0", "75eef856f10dfbc76f8f2761bc1c5ed9761d5bf50f961e4f77ba4e965fe5d36a", "0698479116594666eac57176028d094f367febf1fef749b453a7463c0122db75", "c0785ea305d3253b173ec53f0c6a38d493159ce9891ee552578ddbca0ba5901f", "7f49965fc81e46ae58beb5acc5143f4c7b3076f256dd26b38c74bebf491accfb", "94e967835a4878d9e77ce1ef8a9a42abfa0a9e1d23b1839491030136a220e6ac", "ca994e94f9c9f495aead6d0a34517c9c4d1412f754b5ad80eaf947bc189532f5", "0361046bc779b8d481e61628e771e032ee52cb7741fc0c579fa4714a335da23f",
+    "SKILL.md": {"8b95d0f575b4111edc4b5ca90499a59a8b8e7241ea17f7ee9fe1c44327b8a971", "5cb082962f4bef8ff1404c81e167dc224c584ef85df29951668d0ed45d3bc0ec", "d91897ce9134b94a0d33d9dcd9ad0c10357763352f78c79d4b0f2a02f3a5b23f", "f45847423d73adca4190c08d8c3f9e3666c64c57e15a0f280201f6c41fac43af", "3e0b37491cdc784038f7ee04b7befa6e954457f2811b0f306ef9e2c80bad1f5e", "e72e312b777e578c2a0407b19c1405e2038a9cf19f88231fac70ba6422bf0c67", "88eff5e7ac5a2e2406a10215809f713da19dfd39d3e303544fa2355609d2a1d0", "75eef856f10dfbc76f8f2761bc1c5ed9761d5bf50f961e4f77ba4e965fe5d36a", "0698479116594666eac57176028d094f367febf1fef749b453a7463c0122db75", "c0785ea305d3253b173ec53f0c6a38d493159ce9891ee552578ddbca0ba5901f", "7f49965fc81e46ae58beb5acc5143f4c7b3076f256dd26b38c74bebf491accfb", "94e967835a4878d9e77ce1ef8a9a42abfa0a9e1d23b1839491030136a220e6ac", "ca994e94f9c9f495aead6d0a34517c9c4d1412f754b5ad80eaf947bc189532f5", "0361046bc779b8d481e61628e771e032ee52cb7741fc0c579fa4714a335da23f",
                 "05f1e047658394d492262c29eee05ef0ea89bb414e114db94dc1d0ef5b0db165",
                 "1b95907188a5f89a9e6fb68fc0542ee84aae7d12271e887651cae87c61f8ff3c",
                 "1e3db4aca4b5c08f98b7d2b87f7eceb1855c4e909e5d3ff7d86100946ab9ca3d",
@@ -192,7 +195,7 @@ PREVIOUS_RELEASES = {
                 "dea6cf94cfbc2ec2a4229c994118581672347b90e76f654429a1a458ef9a1498",
                 "eb7e220426ad87d78f3d6774f8a8902086f9c631d9d68e8a3d03ff7a12b8e3ba",
                 "ee7c25a8cf85b13fda6c7fc9041c5f2cfd93ca101703bcbc78489a62eede214f"},
-    "VERSION": {"d82f34ae9aa41bc4a0cb529a1ac0898fed09d6b479fb1cc44cb66c34f15ee84d", "c62a5cc61ac4525935753f5ec284c0a052a4b1da4b3a3580dce2b7d77a2154ae", "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea", "5dae0c0a5ed3cdaa78704e25bb38d72c31018311e933283d06ed4f93360bfc6c", "77123b8e4bdbd54505bf6e8021527ac60281602a06fe307564532c4dba39dbca", "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989", "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03", "a3fbebb0fe4c012038eceff3148b1602c7da8942fcfe1d563c1de6d377558ae5", "6693435eadb673dda297a0652d241e293e361200bc40db949cf2501d18dd01ee", "99600f6a7bfe6c33ebd1a2518f44a861a67afc40c25da42bc622595716529584", "732f64d874f90788c0199b0c19bfd9b3b6436e140114e53e462832532d74c61c", "2ad7b0c3f0ede58c3165b7a8a5479e890a758d39bfe8683eaef50ce6afad7232", "40f334a825d2bbcb5d7bde863843250f1331e0cab30d22d6bda33e22aec2ca96", "edc8e395a5182e3b231816e191b303407d511f70c1d9cb6d532927cc559c507c", "8248f7772687aff0b103b36898908deb82126337f933e49a5ac04829093c58ff", "f22abd6773ab232869321ad4b1e47ac0c908febf4f3a2bd10c8066140f741261", "59296d23d623ce0adf7675d22156e83b1248c8508135a65dd8a9e38c497e94a8", "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
+    "VERSION": {"563a0b4eec3c77bbc34ac630d4fa5214f5c6726ae01468404fd704473110084e", "d82f34ae9aa41bc4a0cb529a1ac0898fed09d6b479fb1cc44cb66c34f15ee84d", "c62a5cc61ac4525935753f5ec284c0a052a4b1da4b3a3580dce2b7d77a2154ae", "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea", "5dae0c0a5ed3cdaa78704e25bb38d72c31018311e933283d06ed4f93360bfc6c", "77123b8e4bdbd54505bf6e8021527ac60281602a06fe307564532c4dba39dbca", "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989", "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03", "a3fbebb0fe4c012038eceff3148b1602c7da8942fcfe1d563c1de6d377558ae5", "6693435eadb673dda297a0652d241e293e361200bc40db949cf2501d18dd01ee", "99600f6a7bfe6c33ebd1a2518f44a861a67afc40c25da42bc622595716529584", "732f64d874f90788c0199b0c19bfd9b3b6436e140114e53e462832532d74c61c", "2ad7b0c3f0ede58c3165b7a8a5479e890a758d39bfe8683eaef50ce6afad7232", "40f334a825d2bbcb5d7bde863843250f1331e0cab30d22d6bda33e22aec2ca96", "edc8e395a5182e3b231816e191b303407d511f70c1d9cb6d532927cc559c507c", "8248f7772687aff0b103b36898908deb82126337f933e49a5ac04829093c58ff", "f22abd6773ab232869321ad4b1e47ac0c908febf4f3a2bd10c8066140f741261", "59296d23d623ce0adf7675d22156e83b1248c8508135a65dd8a9e38c497e94a8", "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
                "1e5b51cde515396a9fa762909cf8ca6584ccc564b325d2eebeea76175fe95c4d"},
     "scripts/cli_adapters.py": {"20c2b1b856c816d42635921d6ca6ba9a776843fb51336778c7bedc1b0bd5c95b", "8cf0f3dafa4ed53929a04ba5b052f7e8fb6dd9282a21b03952dea9614af4c9ee", "5062b45ba4dcdd81bb6da562762e702d69e6c25edf510df3566ca85ed341357b", "02404fc72bd496035256d346fb4865ca7c391313c6f871b07a77496e08669a59"},
     "scripts/team_driver.py": {"1b670f9f1642a0040c16179fa05afcf1f57893bfad8bd4033c53ed02c3b9be16", "9238ec044b1e2578f61227604b8efb6cbb74fbbeeb0e0c4bb70856d09d28b95a", "e921617399f4da3692c4bcbc9cff8dc80b5765301220711c53ca1e0be204a1e7"},
@@ -380,19 +383,15 @@ def select_clis(argument):
 
 
 def main():
-    if sys.argv[1:] == ["--help"] or sys.argv[1:] == ["-h"]:
-        print(__doc__)
-        return
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--cli", default="codex", choices=(*CLIS, "all"))
+    parser.add_argument("--project", type=Path, help="Working directory of the target project or chat")
+    args = parser.parse_args()
     if sys.version_info < (3, 11):
         sys.exit("Python 3.11 or later is required.")
-    cli_argument = "codex"
-    if "--cli" in sys.argv:
-        position = sys.argv.index("--cli")
-        if position + 1 >= len(sys.argv):
-            sys.exit("Choose codex, claude, gemini, antigravity or all after --cli.")
-        cli_argument = sys.argv[position + 1]
-    if cli_argument not in ("codex", "claude", "gemini", "antigravity", "all"):
-        sys.exit(f"Unknown CLI: {cli_argument}. Choose codex, claude, gemini, antigravity or all.")
+    project = args.project.resolve() if args.project is not None else None
+    if project is not None and not project.is_dir():
+        parser.error(f"Project directory does not exist: {project}")
     source = Path(__file__).resolve().parent / "loomharness"
     destination = Path.home() / ".agents/skills/loomharness"
 
@@ -412,12 +411,18 @@ def main():
     for target, data, existing in files:
         install_file(target, data, existing)
 
-    for cli in select_clis(cli_argument):
+    for cli in select_clis(args.cli):
         config, changed = register_hooks(cli, destination)
         print(f"Installed skill in {destination}. {cli} hooks: {config}"
-              + (" (updated)" if changed else " (unchanged)"))
-    if cli_argument in ("codex", "all"):
-        print("If Codex asks for hook trust, review and approve the four LoomHarness handlers.")
+              + (" (updated)" if changed else " (unchanged)"), flush=True)
+        if project is not None:
+            result = subprocess.run([sys.executable, "-I", "-X", "utf8", str(destination / "scripts/harness.py"),
+                                     "setup", "--cli", cli], cwd=project)
+            if result.returncode:
+                sys.exit(result.returncode)
+    if project is None:
+        print("To finish project setup, run the installed harness.py setup --cli CLIENT from the target project. "
+              "Ask the user its activation question even when the client is skipping hooks.")
 
 
 if __name__ == "__main__":

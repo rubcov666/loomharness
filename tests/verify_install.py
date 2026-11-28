@@ -157,6 +157,75 @@ def check_homebrew_interpreter(base):
         assert installer["hook_python"]() == stable.as_posix()
 
 
+def check_reinstall_activation(base, check_registry):
+    home, project = base / "home", base / "existing project"
+    project.mkdir(parents=True)
+    codex_home = home / ".codex"
+    env = dict(os.environ, HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(codex_home),
+               PYTHONIOENCODING="utf8")
+    python = [sys.executable, "-I", "-X", "utf8"]
+    installer = [*python, str(REPO / "install.py"), "--cli", "codex", "--project", str(project)]
+    helper = home / ".agents/skills/loomharness/scripts/harness.py"
+
+    def run(argv, cwd=project):
+        result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, encoding="utf8", timeout=30)
+        assert result.returncode == 0, (argv, result.stdout, result.stderr)
+        return result.stdout
+
+    def setup(*args):
+        return json.loads(run([*python, str(helper), "setup", *args]))
+
+    def install():
+        return json.loads(run(installer, cwd=REPO).splitlines()[-1])
+
+    first = install()
+    assert Path(first["project"]) == project and Path(first["cwd"]) == project
+    assert first["projectEnabled"] is None and first["question"]["options"] == ["Enable LoomHarness", "Keep LoomHarness off"]
+    assert not (codex_home / "loomharness/projects.sqlite3").exists()
+    run(first["declineArgv"])
+
+    config = codex_home / "config.toml"
+    if check_registry:
+        request = runpy.run_path(str(REPO / "loomharness/scripts/context.py"))["codex_request"]
+        with patch.dict(os.environ, env, clear=True):
+            hooks = request(project, "hooks/list", {"cwds": [str(project)]})["data"][0]["hooks"]
+
+        def hook_settings(disable_start):
+            return "\n".join(
+                f'[hooks.state.{json.dumps(hook["key"], ensure_ascii=False)}]\n'
+                f'trusted_hash = {json.dumps(hook["currentHash"])}\n'
+                f'enabled = {str(not (disable_start and hook["eventName"] == "sessionStart")).lower()}\n'
+                for hook in hooks)
+
+        disabled_settings = hook_settings(True)
+        config.write_text(disabled_settings, encoding="utf8")
+
+    helper.unlink()
+    repaired = install()
+    assert helper.is_file() and repaired["projectEnabled"] is False and repaired["question"] is not None
+    assert repaired["declineArgv"] is None
+    if check_registry:
+        assert repaired["hookActivation"]["disabledEvents"] == ["SessionStart"], repaired
+        assert config.read_text(encoding="utf8") == disabled_settings
+
+    run(repaired["enableArgv"])
+    if check_registry:
+        waiting = setup()
+        assert waiting["projectEnabled"] is True and waiting["question"] is not None
+        assert waiting["hookActivation"]["disabledEvents"] == ["SessionStart"], waiting
+        config.write_text(hook_settings(False), encoding="utf8")
+        ready = setup()
+        assert ready["hookActivation"]["state"] == "ready" and ready["question"] is None
+        config.write_text("[features]\nhooks = false\n", encoding="utf8")
+        stopped = setup()
+        assert stopped["hookActivation"]["state"] == "action_required" and stopped["question"] is not None
+        assert "hooks = false" in stopped["hookActivation"]["nextStep"], stopped
+
+    unavailable = setup("--codex", str(base / "absent-codex"))
+    assert unavailable["projectEnabled"] is True and unavailable["question"] is not None
+    assert unavailable["hookActivation"]["state"] == "unverified"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", action="store_true", help="Also verify registration with the Codex CLI")
@@ -166,4 +235,5 @@ if __name__ == "__main__":
         check_homebrew_interpreter(base / "homebrew")
         exercise(base / "default", False, False)
         exercise(base / "custom", True, args.codex)
-    print("PASS: release hash table, fresh install, repeat install, all four commands, custom paths and local edits")
+        check_reinstall_activation(base / "activation", args.codex)
+    print("PASS: install, local edits, four hooks and separate project and client activation after reinstall")
