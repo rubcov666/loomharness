@@ -1,11 +1,13 @@
 ---
 name: loomharness
-description: Manage multi-step work in CLI and MCP clients. Use for task intake, selective reads, verification, handoffs, and review.
+description: Set up LoomHarness or manage multi-step work in CLI and MCP clients. Use for activation, task intake, selective reads, verification, handoffs, and review.
 ---
 
 # LoomHarness
 
 Answer short questions directly. Write reusable prompts, hook guidance, task briefs and handoff instructions in English. Write user-facing messages in the language of the user's request unless they ask for another language. For code, a skill invocation, or a brief acknowledgment alone, keep the conversation language. Preserve identifiers and quoted text.
+
+**Activation.** When the user installs, reinstalls or asks to start using hooks, run `harness.py setup --cli CLIENT` in the target project. Present its `question` in the chat's selectable dialog when available, even if native hooks are off. After the user chooses, run the corresponding `enableArgv` or `declineArgv` if present. An explicit `LoomHarness on` or `LoomHarness off` already supplies the project choice. If callbacks are skipped, show the client's remaining enablement or trust step and verify again after it is completed. Use the setup report to distinguish a saved project choice from active handlers.
 
 **Start.** Establish the goal, inputs, acceptance criteria, authorized external actions, and stopping conditions. Ask only what changes the decision. Resume from the saved plan and recent hook evidence. Record the version, date, and reason for plan changes. A chat note suffices for read-only work.
 

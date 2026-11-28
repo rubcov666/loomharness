@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from contextlib import closing
 
 try:
@@ -28,6 +29,7 @@ STATE_FILES = {"state.json", "features.json", "test-results.json"}
 PATCH_PATH = re.compile(r"^\*\*\* (?:Add File|Delete File|Update File|Move to): (.+)$", re.M)
 FRESH_SECONDS = 30 * 60
 QUESTION = "Enable LoomHarness hooks for this project?"
+CODEX_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
 # Recognize an outstanding setup question from earlier localized installations.
 LEGACY_QUESTION = "Включить хуки LoomHarness для этого проекта?"
 CHOICE_LINE = "`LoomHarness on` / `LoomHarness off`"
@@ -606,8 +608,12 @@ def loom_hook(hook):
     return (hook.get("statusMessage") or "").startswith(("LoomHarness · ", "Харнесс"))
 
 
+def codex_home():
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+
+
 def installed_hook_file():
-    path = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex") / "hooks.json"
+    path = codex_home() / "hooks.json"
     try:
         groups = json.loads(path.read_text(encoding="utf-8-sig"))["hooks"]
         events = [name for name, entries in groups.items()
@@ -635,12 +641,9 @@ def hook_registry(cwd, executable):
         return {"status": "unavailable", "reason": str(error)}
 
 
-def doctor(executable):
-    import socket
+def observed_project(cwd, session=None):
     from datetime import datetime, timezone
 
-    cwd = Path.cwd().resolve()
-    session = os.environ.get("CODEX_THREAD_ID")
     prefs = data_directory() / "projects.sqlite3"
     root, enabled = project_choice(None, cwd)
     last = None
@@ -653,10 +656,66 @@ def doctor(executable):
                 if row:
                     last = {"event": row[0], "client": row[1],
                             "at": datetime.fromtimestamp(row[2], timezone.utc).isoformat()}
+    return root, enabled, last
+
+
+def doctor(executable):
+    import socket
+
+    cwd = Path.cwd().resolve()
+    session = os.environ.get("CODEX_THREAD_ID")
+    root, enabled, last = observed_project(cwd, session)
     print(json.dumps({"host": socket.gethostname(), "transport": "ssh" if os.environ.get("SSH_CONNECTION") else "local",
                       "cwd": str(cwd), "project": str(root), "session": session, "projectEnabled": enabled,
                       "userHookFile": installed_hook_file(), "codexRegistry": hook_registry(cwd, executable),
                       "lastHook": last}, ensure_ascii=False))
+
+
+def codex_activation(cwd, executable):
+    registry = hook_registry(cwd, executable)
+    if registry["status"] != "queried":
+        return {"state": "unverified", "reason": registry["reason"],
+                "nextStep": "Check the LoomHarness handlers in Codex or rerun setup with --codex PATH."}
+
+    per_event = {name: [hook for hook in registry["hooks"] if hook["source"] == "user"
+                        and (hook["eventName"] or "").casefold() == name.casefold()]
+                 for name in CODEX_EVENTS}
+    missing = [name for name, handlers in per_event.items() if not handlers]
+    disabled = [name for name, handlers in per_event.items() if any(h["enabled"] is not True for h in handlers)]
+    review = [name for name, handlers in per_event.items()
+              if any(h["trustStatus"] not in ("trusted", "managed") for h in handlers)]
+    next_step = None
+    if missing and len(missing) == len(CODEX_EVENTS):
+        try:
+            with (codex_home() / "config.toml").open("rb") as file:
+                feature_disabled = tomllib.load(file).get("features", {}).get("hooks") is False
+        except (OSError, ValueError, AttributeError):
+            feature_disabled = False
+        if feature_disabled:
+            next_step = "Codex has hooks disabled in its user configuration ([features] hooks = false). " \
+                        "Ask the user to enable hooks in Codex before reviewing the LoomHarness handlers."
+    if next_step is None and (missing or disabled or review or registry["errors"]):
+        next_step = ("Review these LoomHarness handlers in Codex. Enable disabled handlers and approve "
+                     "new or changed definitions there. In the terminal CLI, use /hooks. "
+                     "If handlers are missing, check that hooks are enabled and reload the client configuration.")
+    return {"state": "action_required" if next_step else "ready", "missingEvents": missing,
+            "disabledEvents": disabled, "reviewEvents": review, "errors": registry["errors"], "nextStep": next_step}
+
+
+def setup(cli, executable):
+    cwd = Path.cwd().resolve()
+    root, enabled, _ = observed_project(cwd)
+    activation = codex_activation(cwd, executable) if cli == "codex" else {
+        "state": "unverified", "nextStep": f"Verify hook activation and any required approval in {cli}."}
+    question = None
+    if enabled is not True or activation["state"] != "ready":
+        question = {"header": "LoomHarness", "question": QUESTION,
+                    "options": ["Enable LoomHarness", "Leave as is" if enabled is True else "Keep LoomHarness off"]}
+    argv = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve())]
+    print(json.dumps({"client": cli, "project": str(root), "cwd": str(cwd), "projectEnabled": enabled,
+                      "hookActivation": activation, "question": question,
+                      "enableArgv": argv + ["enable"] if enabled is not True else None,
+                      "declineArgv": argv + ["disable"] if enabled is None else None}, ensure_ascii=False))
 
 
 def main():
@@ -666,6 +725,9 @@ def main():
         commands.add_parser(name)
     diagnose = commands.add_parser("doctor", help="inspect project choice, Codex registry and latest observed callback")
     diagnose.add_argument("--codex", help="Codex executable used by the host application")
+    activation = commands.add_parser("setup", help="show the project's hook activation question and next steps")
+    activation.add_argument("--cli", default="codex", choices=("codex", "claude", "gemini", "antigravity", "opencode"))
+    activation.add_argument("--codex", help="Codex executable used by the host application")
     hook = commands.add_parser("hook")
     hook.add_argument("--cli", choices=("auto", "portable", "codex", "claude", "gemini", "antigravity", "opencode", "dsh"),
                       default="auto",
@@ -684,6 +746,9 @@ def main():
         return
     if args.command == "doctor":
         doctor(args.codex)
+        return
+    if args.command == "setup":
+        setup(args.cli, args.codex)
         return
     with closing(open_preferences()) as db, db:
         dispatch(db, args)

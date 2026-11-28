@@ -20,7 +20,9 @@ Codex Desktop and Claude Desktop Code use the same local command-hook settings a
 
 ## Update or repair an installation
 
-Download a fresh copy from `main` and repeat the setup command for your client from that copy. For Codex on any OS, run `python -X utf8 install.py --cli codex` with your available Python 3.11 or later. This also restores a missing `scripts/harness.py` and refreshes existing LoomHarness hook commands. Keep the current user profile so its project choices and boards remain available. Review any hook trust prompt the client shows after the command changes.
+Download a fresh copy from `main` and repeat the setup command for your client from that copy. For Codex on any OS, use Python 3.11 or later to run `python -X utf8 install.py --cli codex --project "<project-directory>"`. This restores missing skill files, refreshes the hook commands and returns the activation choice for the target project. Keep the current user profile so its project choices and boards remain available.
+
+Use the same `--project` option on initial installation. To check an existing installation, run its `harness.py setup --cli CLIENT` from the project. The report separates the saved project choice from the client's hook state. Show its question when present. Run `enableArgv` or `declineArgv` in the reported `cwd` only after the user chooses. If the client still requires enabling or trusting handlers, guide the user through that step and verify again. The terminal Codex CLI provides `/hooks` for reviewing individual handlers.
 
 ## Team setup questions
 
