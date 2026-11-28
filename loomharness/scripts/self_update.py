@@ -28,7 +28,9 @@ except ImportError:  # python -I excludes the script directory from sys.path
 
 
 CHECK_INTERVAL = 24 * 3600
+DEFAULT_ORIGIN = "https://github.com/rubcov666/loomharness.git"
 TRACKED_TOP = ("SKILL.md", "README.md", "VERSION", "LICENSE", "scripts", "references", "agents")
+REQUIRED_FILES = ("SKILL.md", "VERSION", "scripts/harness.py")
 
 
 def data_directory():
@@ -81,10 +83,25 @@ def run_git(args, timeout=60):
     return result.stdout
 
 
+def git_checkout(root):
+    if (root / ".git").exists():
+        checkout, entry = root, "scripts/harness.py"
+    elif root.name == "loomharness" and (root.parent / ".git").exists():
+        checkout, entry = root.parent, "loomharness/scripts/harness.py"
+    else:
+        return None
+    try:
+        run_git(["-C", str(checkout), "cat-file", "-e", f"HEAD:{entry}"])
+    except ValueError:
+        # Older updates copied checkout metadata into the installed directory.
+        return None
+    return checkout
+
+
 def detect_origin():
-    if (skill_root() / ".git").is_dir():
+    if checkout := git_checkout(skill_root()):
         try:
-            return run_git(["-C", str(skill_root()), "remote", "get-url", "origin"]).strip() or None
+            return run_git(["-C", str(checkout), "remote", "get-url", "origin"]).strip() or None
         except ValueError:
             return None
 
@@ -119,6 +136,9 @@ def any_active_work():
 
 
 def compile_check(root):
+    for name in REQUIRED_FILES:
+        if not (root / name).is_file():
+            raise ValueError(f"Incomplete LoomHarness package at {root}: missing {name}")
     for path in sorted((root / "scripts").glob("*.py")):
         py_compile.compile(str(path), doraise=True)
 
@@ -129,9 +149,7 @@ def check(force=False):
     now = time.time()
     if not force and now - cfg.get("last_check", 0) < CHECK_INTERVAL and cfg.get("remote_head"):
         return cfg
-    origin = cfg.get("origin") or detect_origin()
-    if not origin:
-        return dict(cfg, error="No update source configured: harness.py update --set-origin URL [--branch main]")
+    origin = cfg.get("origin") or detect_origin() or DEFAULT_ORIGIN
     branch = cfg.get("branch", "main")
     head = remote_head(origin, branch)
     if not head:
@@ -143,12 +161,10 @@ def check(force=False):
 
 def backup_current(root):
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    target = data_directory() / "backups" / stamp
-
-    def ignore(directory, names):
-        return {n for n in names if n == "__pycache__"}
-
-    shutil.copytree(root, target, ignore=ignore)
+    backups = data_directory() / "backups"
+    backups.mkdir(parents=True, exist_ok=True)
+    target = Path(tempfile.mkdtemp(prefix=f"{stamp}-", dir=backups))
+    shutil.copytree(root, target, ignore=shutil.ignore_patterns(".git", "__pycache__"), dirs_exist_ok=True)
     cfg = load_config()
     cfg["backup"] = str(target)
     save_config(cfg)
@@ -160,11 +176,19 @@ def overlay(source, target):
     # Overlay files from the source and remove obsolete tracked entries.
     # Restrict removals to TRACKED_TOP so user notes and other files outside
     # the managed paths survive.
-    source_files = {p.relative_to(source) for p in source.rglob("*") if p.is_file()}
-    for rel in source_files:
+    source_files = (path.relative_to(source) for path in source.rglob("*") if path.is_file())
+    for rel in sorted(source_files):
+        if ".git" in rel.parts or "__pycache__" in rel.parts:
+            continue
         dest = target / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source / rel, dest)
+        with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as handle:
+            temp = Path(handle.name)
+        try:
+            shutil.copy2(source / rel, temp)
+            temp.replace(dest)
+        finally:
+            temp.unlink(missing_ok=True)
     for entry in target.iterdir():
         if entry.name == ".git":
             continue
@@ -194,27 +218,35 @@ def apply_update():
         raise ValueError(cfg["error"])
     origin, branch = cfg["origin"], cfg.get("branch", "main")
     root = skill_root()
-    if (root / ".git").is_dir():
+    if checkout := git_checkout(root):
+        git = ["-C", str(checkout)]
         # Rollback resets tracked files, so reject local tracked edits.
         # Untracked files, such as user notes and __pycache__, are outside
         # the reset's managed file set.
-        status = run_git(["-C", str(root), "status", "--porcelain"]).splitlines()
+        status = run_git([*git, "status", "--porcelain"]).splitlines()
         dirty = [line for line in status if not line.startswith(("??", "!!"))]
         if dirty:
             raise ValueError("The skill directory has uncommitted changes in tracked files. "
                              "Commit or set them aside before updating.")
-        before = run_git(["-C", str(root), "rev-parse", "HEAD"]).strip()
-        run_git(["-C", str(root), "pull", "--ff-only", "origin", branch])
-        after = run_git(["-C", str(root), "rev-parse", "HEAD"]).strip()
+        before = run_git([*git, "rev-parse", "HEAD"]).strip()
+        run_git([*git, "fetch", "origin", branch])
+        fetched = run_git([*git, "rev-parse", "FETCH_HEAD"]).strip()
+        required = {(root / name).relative_to(checkout).as_posix() for name in REQUIRED_FILES}
+        available = run_git([*git, "ls-tree", "-r", "--name-only", fetched, "--", *sorted(required)])
+        if not required.issubset(available.splitlines()):
+            raise ValueError("The new release uses a different layout or has missing files. "
+                             "Run install.py from a fresh LoomHarness checkout to upgrade this installation.")
+        run_git([*git, "merge", "--ff-only", fetched])
+        after = run_git([*git, "rev-parse", "HEAD"]).strip()
         if before == after:
             return "Already up to date"
         try:
             compile_check(root)
-        except py_compile.PyCompileError:
+        except (OSError, ValueError, py_compile.PyCompileError) as exc:
             # Tracked files were clean before pull. Restore those files to
             # the recorded pre-update commit.
-            run_git(["-C", str(root), "reset", "--hard", before])
-            raise ValueError("The new version does not compile. Git rollback completed.")
+            run_git([*git, "reset", "--hard", before])
+            raise ValueError(f"The new version does not compile or has missing files. Git rollback completed: {exc}") from exc
         cfg["local_head"] = after
         cfg["before_head"] = before
         save_config(cfg)
@@ -222,11 +254,26 @@ def apply_update():
     with tempfile.TemporaryDirectory() as tmp:
         clone = Path(tmp) / "skill"
         run_git(["clone", "--depth", "1", "--branch", branch, origin, str(clone)], timeout=300)
-        compile_check(clone)
+        fetched = run_git(["-C", str(clone), "rev-parse", "HEAD"]).strip()
+        package = clone / "loomharness"
+        if not package.is_dir():
+            package = clone
+        try:
+            compile_check(package)
+        except py_compile.PyCompileError as exc:
+            raise ValueError(f"The new version does not compile: {exc}") from exc
         backup = backup_current(root)
-        overlay(clone, root)
+        try:
+            overlay(package, root)
+        except OSError as exc:
+            try:
+                overlay(backup, root)
+            except OSError as restore_error:
+                raise ValueError(f"Update failed. Backup available at {backup}: {restore_error}") from exc
+            raise ValueError(f"Update failed. Previous installation restored: {exc}") from exc
     cfg = load_config()
-    cfg["local_head"] = cfg.get("remote_head")
+    cfg["before_head"] = cfg.get("local_head")
+    cfg["local_head"] = fetched
     save_config(cfg)
     return f"Updated from {origin} (version {local_version()}). Previous copy: {backup}"
 
@@ -234,16 +281,18 @@ def apply_update():
 def rollback():
     root = skill_root()
     cfg = load_config()
-    if (root / ".git").is_dir():
+    if checkout := git_checkout(root):
         before = cfg.get("before_head")
         if not before:
             raise ValueError("No previous commit recorded")
-        run_git(["-C", str(root), "reset", "--hard", before])
+        run_git(["-C", str(checkout), "reset", "--hard", before])
         return f"Rolled back to {before[:8]} (version {local_version()})"
     backup = cfg.get("backup")
     if not backup or not Path(backup).is_dir():
         raise ValueError("No backup available")
     overlay(Path(backup), root)
+    cfg["local_head"] = cfg.get("before_head")
+    save_config(cfg)
     return f"Restored from {backup} (version {local_version()})"
 
 
@@ -266,8 +315,8 @@ def main(args):
     if cfg.get("error"):
         print(cfg["error"])
         return 1
-    local = run_git(["-C", str(skill_root()), "rev-parse", "HEAD"],
-                    ).strip() if (skill_root() / ".git").is_dir() else cfg.get("local_head")
+    checkout = git_checkout(skill_root())
+    local = run_git(["-C", str(checkout), "rev-parse", "HEAD"]).strip() if checkout else cfg.get("local_head")
     if local == cfg.get("remote_head"):
         print(f"Up to date (version {local_version()})")
         return 0

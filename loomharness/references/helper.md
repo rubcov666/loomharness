@@ -53,7 +53,9 @@ The hook reads the requested read-review model from `read_review` in `$CODEX_HOM
 
 ## Self-update
 
-`python harness.py update` compares the installation with the configured Git source and caches the result for one day. Configure it with `--set-origin URL [--branch main]`. Apply with `--apply` when boards have no active work. It checks compilation and makes recovery possible. `--rollback` restores the previous version. Git installations use `pull --ff-only`. Plain directories use a checked clone with backups under `$CODEX_HOME/loomharness/backups/`.
+`python harness.py update` compares the installation with `rubcov666/loomharness` on GitHub by default and caches the result for one day. To use another source, set `--set-origin URL [--branch main]`. Apply with `--apply` when boards have no active work. Git installations fast-forward after checking that the package is still at the registered path. Plain installations copy the checked skill package from a fresh checkout and back up the previous files under `$CODEX_HOME/loomharness/backups/`. Use `--rollback` to restore the previous version.
+
+If the installed `harness.py` is missing or you are upgrading a copy from before 1.2.3, download the current repository and run its `install.py` for your client. For example, run `python -X utf8 install.py --cli codex` from that copy.
 
 ## Headless dispatch
 

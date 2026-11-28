@@ -18,6 +18,10 @@ Use compact reads, local metrics and context budgeting in MCP-capable agents. Li
 
 Codex Desktop and Claude Desktop Code use the same local command-hook settings as their CLIs. One installation serves both. [Codex hooks](https://developers.openai.com/codex/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Antigravity hooks](https://antigravity.google/docs/hooks)
 
+## Update or repair an installation
+
+Download a fresh copy from `main` and repeat the setup command for your client from that copy. For Codex on any OS, run `python -X utf8 install.py --cli codex` with your available Python 3.11 or later. This also restores a missing `scripts/harness.py` and refreshes existing LoomHarness hook commands. Keep the current user profile so its project choices and boards remain available. Review any hook trust prompt the client shows after the command changes.
+
 ## Team setup questions
 
 The [model questionnaire](../loomharness/references/adaptive-team.md#first-team-model-choice) returns the same presets, role questions and confirmation as JSON for desktop and CLI hosts with access to the local board command. Use the native form when the current host exposes it.

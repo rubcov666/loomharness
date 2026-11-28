@@ -1,6 +1,6 @@
 # LoomHarness
 
-**English** · [Русский](SIMPLE.md) · Version **1.2.2**
+**English** · [Русский](SIMPLE.md) · Version **1.2.3**
 
 LoomHarness helps AI assistants save tokens on any type of task, from coding and research to working with documents and data. It selects relevant content from files, logs and tables locally while keeping the full source available. It also helps reuse previous checks and organize work across agents.
 
@@ -23,6 +23,7 @@ Copy this prompt to an assistant with terminal access.
 Install and configure LoomHarness for this project. Detect my OS and the CLI I'm using.
 Download the main branch from https://github.com/rubcov666/loomharness. If you cannot access the repository, ask me for its ZIP.
 Follow integrations/README.md and use Python 3.11 or later. Choose the documented setup for this client.
+To update or repair a native installation, run install.py from the fresh download, even if the installed harness.py is missing. Preserve existing project data and other hooks.
 For a CLI without a native adapter, connect loomharness/scripts/mcp_server.py through stdio MCP if supported. Otherwise, use the Python tools directly from the shell.
 Verify the setup for this project and report what works. If a trust prompt or activation requires my input, show me that exact step.
 ```
