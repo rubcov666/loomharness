@@ -6,6 +6,7 @@ By default, register hooks for Codex CLI. --cli all registers hooks for
 supported clients with existing configuration directories on this computer.
 """
 
+import base64
 import hashlib
 import json
 import os
@@ -30,7 +31,7 @@ FILES = ("references/helper.md", "references/context.md", "references/verificati
 PREVIOUS_RELEASES = {
     "scripts/model_policy.py": {"9816ed1220283a3ed5134ca41117d7c290c95f99d1e9a19166639fd9cf1f7c99", "a46df1815dfeb3dc7ae441e94482db313b8138527601eb417a30bbd7baa2e59b"},
     "scripts/records.py": {"381aed416ab85e7ae32a3ffb68ecacac0012aec3f6d5ba9b5da867e9dda8b00d"},
-    "references/helper.md": {"0a0ac95c21d6b0d30d999c324b697beaabb6ed440786acd2f66d22bdfdaa278f", "63eee6f7d8c5e36b8185d784c23821f0435ef1c905473a6a834c1ced119b6df1", "258eed8adc5d5485bb1c20aff5966f039137f1027513b738a1dd3b42de832560", "e6fc6b2bc2d059e79036e00f4954819c6bbfab051be33d758b8aea7744e764df", "a7dc383f6a815688ca058df15717cb58e8c7d92bef918bb831fe54c42048e4ff", "0ea93631ee71dea07b516e880d796706b5232afae93b6c6e26d70750276d8e97",
+    "references/helper.md": {"4b01c2772775d5c4a5230c9420c682c7fa541468764eb17fd636e71c55fdb497", "0a0ac95c21d6b0d30d999c324b697beaabb6ed440786acd2f66d22bdfdaa278f", "63eee6f7d8c5e36b8185d784c23821f0435ef1c905473a6a834c1ced119b6df1", "258eed8adc5d5485bb1c20aff5966f039137f1027513b738a1dd3b42de832560", "e6fc6b2bc2d059e79036e00f4954819c6bbfab051be33d758b8aea7744e764df", "a7dc383f6a815688ca058df15717cb58e8c7d92bef918bb831fe54c42048e4ff", "0ea93631ee71dea07b516e880d796706b5232afae93b6c6e26d70750276d8e97",
                             "465556f052a223acd8377a6c49722a7e7f31d3d90c94822ccc19d2dbe0ec084e",
                             "e73995cf2977327a66c47025db133a12df40d1c26ada7ebb23f1eb9c91c8d8b7",
                             "f9036665c6a0749bd1cfbd7d385e35e47a3a4525ed1c2d67bacb5e16cbb3091a"},
@@ -129,7 +130,7 @@ PREVIOUS_RELEASES = {
                      "d7f3d2e264667e645c610da2ce9ec3242da4ca8286d60df839167d6e682a528f"},
     "scripts/hk_call.py": {"7e3b91f862ac58fda02459dd8685868b48adec2a6b8ae26b65118da2cf5a7b00", "19fcdfad3370417264eb1f3ae867533fd742f6802f13f75b7a4ba55e21b9af20", "f86670bd9c8c96711cbd70491dc7e8722c61e944bd01c656c74edead51f18f1d", "85ccf5a97a8ceb152c92eeaf88cbc23865a8fdd90389318a993cc02711e1bbee", "fd3d4ec2e47cc30c186155259f3c1a2b8f06e3b71c34f234d175cccbe5daba25",
                           "fd3d4ec2e47cc30c186155259f3c1a2b8f06e3b71c34f234d175cccbe5daba25"},
-    "scripts/self_update.py": {"482f4594f1d6848449ffdf8cd628c5bb13dc26216b2212598528bb8d35ce1996", "28409ad5a1689b43c503345aea4171601528838b29116d85d280d04d4eb1a8e5", "281da2b6d3383734409db27f62498f69aec5ff751976d1f3878112c71c07f6c3", "158644a1c785cf013101b8f7903e48d9e4ab33001215ca0bce20bd220e35ac35", "16e2ad4ec15ad8721500cc81001618fb3d5ffa6da6446e59aba99f8f033baffe", "195a7776457b048b195ba94c67ae1104a9550773ae8e0f6d89b5f2af1f85db68",
+    "scripts/self_update.py": {"fcb4d0a9603f6360c7c5c8611897c6f2b8d7f293cff246b872d01d362fa69360", "482f4594f1d6848449ffdf8cd628c5bb13dc26216b2212598528bb8d35ce1996", "28409ad5a1689b43c503345aea4171601528838b29116d85d280d04d4eb1a8e5", "281da2b6d3383734409db27f62498f69aec5ff751976d1f3878112c71c07f6c3", "158644a1c785cf013101b8f7903e48d9e4ab33001215ca0bce20bd220e35ac35", "16e2ad4ec15ad8721500cc81001618fb3d5ffa6da6446e59aba99f8f033baffe", "195a7776457b048b195ba94c67ae1104a9550773ae8e0f6d89b5f2af1f85db68",
                               "195a7776457b048b195ba94c67ae1104a9550773ae8e0f6d89b5f2af1f85db68"},
     "scripts/mcp_server.py": {"96273ec022e5eda5b30f7de76d2780e49cacc26b4315e7363f089ef15b28a1d8", "237d63dcaab7d0ee39b0b5b94ff2bdf3c74072532009b20c034de960e2e90514",
                               "7f991e8b59b179c959ca966885615c8b85ff590bc2070cb0d5af03e113922965", "176651e1c9c9fa66c91e1a57bd93bc6015108ff97d9ea7640fcf4892346b886a", "d9b0db1aa72acc3fbbcc16db3f59af6633337aaea12b1915e65c09a1a4bf7adb", "a2bdfd3f8ec6b3b27a1810ed81eda7d3e83d083fdde30e2d8c2f1a269a369d40", "2efbacdd1fe6d371b048efa95ac0bf0e3ff2a9e4d60b2bd3afc66645960ac508", "f956d288963f32e60206232991b4504db2a5403ff39c0951456ba3cbd112b406", "512d8db1da46d39f1f97a9452284d18a8506a0cfb9ab825752e7eb8fed7afb91", "094c0b8f91d1dc8e07a5e4fd6416f58ae321ae458d7df7377fd4c640542efa44", "25240781faa08176f310790e72f967151f56194e23944c2c3b454235616e180e",
@@ -191,7 +192,7 @@ PREVIOUS_RELEASES = {
                 "dea6cf94cfbc2ec2a4229c994118581672347b90e76f654429a1a458ef9a1498",
                 "eb7e220426ad87d78f3d6774f8a8902086f9c631d9d68e8a3d03ff7a12b8e3ba",
                 "ee7c25a8cf85b13fda6c7fc9041c5f2cfd93ca101703bcbc78489a62eede214f"},
-    "VERSION": {"c62a5cc61ac4525935753f5ec284c0a052a4b1da4b3a3580dce2b7d77a2154ae", "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea", "5dae0c0a5ed3cdaa78704e25bb38d72c31018311e933283d06ed4f93360bfc6c", "77123b8e4bdbd54505bf6e8021527ac60281602a06fe307564532c4dba39dbca", "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989", "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03", "a3fbebb0fe4c012038eceff3148b1602c7da8942fcfe1d563c1de6d377558ae5", "6693435eadb673dda297a0652d241e293e361200bc40db949cf2501d18dd01ee", "99600f6a7bfe6c33ebd1a2518f44a861a67afc40c25da42bc622595716529584", "732f64d874f90788c0199b0c19bfd9b3b6436e140114e53e462832532d74c61c", "2ad7b0c3f0ede58c3165b7a8a5479e890a758d39bfe8683eaef50ce6afad7232", "40f334a825d2bbcb5d7bde863843250f1331e0cab30d22d6bda33e22aec2ca96", "edc8e395a5182e3b231816e191b303407d511f70c1d9cb6d532927cc559c507c", "8248f7772687aff0b103b36898908deb82126337f933e49a5ac04829093c58ff", "f22abd6773ab232869321ad4b1e47ac0c908febf4f3a2bd10c8066140f741261", "59296d23d623ce0adf7675d22156e83b1248c8508135a65dd8a9e38c497e94a8", "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
+    "VERSION": {"d82f34ae9aa41bc4a0cb529a1ac0898fed09d6b479fb1cc44cb66c34f15ee84d", "c62a5cc61ac4525935753f5ec284c0a052a4b1da4b3a3580dce2b7d77a2154ae", "6cf4e084b47f33c9b02ef79279d157833868f8f70514169a768be353ee328fea", "5dae0c0a5ed3cdaa78704e25bb38d72c31018311e933283d06ed4f93360bfc6c", "77123b8e4bdbd54505bf6e8021527ac60281602a06fe307564532c4dba39dbca", "cc52f678848b814373757b460383bf61960e4943c203735adde0a350b3e50989", "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03", "a3fbebb0fe4c012038eceff3148b1602c7da8942fcfe1d563c1de6d377558ae5", "6693435eadb673dda297a0652d241e293e361200bc40db949cf2501d18dd01ee", "99600f6a7bfe6c33ebd1a2518f44a861a67afc40c25da42bc622595716529584", "732f64d874f90788c0199b0c19bfd9b3b6436e140114e53e462832532d74c61c", "2ad7b0c3f0ede58c3165b7a8a5479e890a758d39bfe8683eaef50ce6afad7232", "40f334a825d2bbcb5d7bde863843250f1331e0cab30d22d6bda33e22aec2ca96", "edc8e395a5182e3b231816e191b303407d511f70c1d9cb6d532927cc559c507c", "8248f7772687aff0b103b36898908deb82126337f933e49a5ac04829093c58ff", "f22abd6773ab232869321ad4b1e47ac0c908febf4f3a2bd10c8066140f741261", "59296d23d623ce0adf7675d22156e83b1248c8508135a65dd8a9e38c497e94a8", "1575e1af4a95f12f70b4ee6a6adce8160953d93ea17dc2611b90883ccc3ad3b8",
                "1e5b51cde515396a9fa762909cf8ca6584ccc564b325d2eebeea76175fe95c4d"},
     "scripts/cli_adapters.py": {"20c2b1b856c816d42635921d6ca6ba9a776843fb51336778c7bedc1b0bd5c95b", "8cf0f3dafa4ed53929a04ba5b052f7e8fb6dd9282a21b03952dea9614af4c9ee", "5062b45ba4dcdd81bb6da562762e702d69e6c25edf510df3566ca85ed341357b", "02404fc72bd496035256d346fb4865ca7c391313c6f871b07a77496e08669a59"},
     "scripts/team_driver.py": {"1b670f9f1642a0040c16179fa05afcf1f57893bfad8bd4033c53ed02c3b9be16", "9238ec044b1e2578f61227604b8efb6cbb74fbbeeb0e0c4bb70856d09d28b95a", "e921617399f4da3692c4bcbc9cff8dc80b5765301220711c53ca1e0be204a1e7"},
@@ -276,8 +277,24 @@ def install_file(path, data, previous):
         temp.unlink(missing_ok=True)
 
 
+def hook_python():
+    executable = Path(os.path.abspath(sys.executable))
+    if sys.prefix == sys.base_prefix:
+        resolved = executable.resolve()
+        for cellar in resolved.parents:
+            if cellar.name != "Cellar":
+                continue
+            formula = resolved.relative_to(cellar).parts[0]
+            if re.fullmatch(r"python(?:@\d+\.\d+)?", formula):
+                python_name = f"python{sys.version_info.major}.{sys.version_info.minor}"
+                stable = cellar.parent / "opt" / formula / "bin" / python_name
+                if stable.is_file():
+                    return stable.as_posix()
+    return executable.as_posix()
+
+
 def hook_command(destination, cli):
-    python = Path(sys.executable).resolve().as_posix()
+    python = hook_python()
     helper = (destination / "scripts/harness.py").as_posix()
     suffix = "" if cli == "codex" else f" --cli {cli}"
     if os.name != "nt":
@@ -286,12 +303,28 @@ def hook_command(destination, cli):
     if any(c in python for c in "$`%&!^") or any(c in helper for c in "$`%&!^"):
         # PowerShell's single-quoted literals keep spaces and punctuation in paths.
         # Base64 passes that fixed command unchanged through the hook runner's shell.
-        import base64
         invoke = "& '{}' -I -X utf8 '{}' hook{}; exit $LASTEXITCODE".format(
             python.replace("'", "''"), helper.replace("'", "''"), suffix)
         encoded = base64.b64encode(invoke.encode("utf-16-le")).decode("ascii")
         command = f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}"
     return command
+
+
+def installed_handler(handler, event):
+    label = handler.get("statusMessage", "")
+    if handler.get("type") != "command" or not (
+        label in (LABELS[event], PREVIOUS_LABELS[event]) or label.startswith("Харнесс")
+    ):
+        return False
+    command = handler.get("command", "")
+    encoded = "powershell.exe -NoProfile -NonInteractive -EncodedCommand "
+    if command.startswith(encoded):
+        try:
+            command = base64.b64decode(command[len(encoded):], validate=True).decode("utf-16-le")
+        except ValueError:
+            return False
+    return re.search(r"/\.agents/skills/(?:loomharness|harness-kit)/scripts/harness\.py[\"']?\s+hook(?:[;\s]|$)",
+                     command.replace("\\", "/"), re.IGNORECASE) is not None
 
 
 def register_hooks(cli, destination):
@@ -317,21 +350,15 @@ def register_hooks(cli, destination):
         cli_event = names.get(event, event)
         groups = hooks.setdefault(cli_event, [])
 
-        def legacy(entry):
-            # Earlier installations used the harness-kit path or a localized
-            # product prefix. Replace their groups during upgrades so each
-            # event runs one handler.
-            return any("harness-kit" in h.get("command", "")
-                       or h.get("statusMessage", "").startswith("Харнесс")
-                       for h in entry.get("hooks", []))
-
-        old_hook = dict(group["hooks"][0], statusMessage=PREVIOUS_LABELS[event])
-        old_group = dict(group, hooks=[old_hook])
-        kept = [entry for entry in groups if entry != old_group and not legacy(entry)]
-        if len(kept) != len(groups):
-            groups[:] = kept
-            changed = True
-        if group in groups:
+        managed = False
+        for entry in groups:
+            for handler in entry.get("hooks", []):
+                if installed_handler(handler, event):
+                    managed = True
+                    if handler["command"] != command or handler["statusMessage"] != label:
+                        handler.update(command=command, statusMessage=label)
+                        changed = True
+        if managed:
             continue
         if any(h.get("statusMessage") == label or h.get("command") == command
                for existing in groups for h in existing.get("hooks", [])):
@@ -390,7 +417,7 @@ def main():
         print(f"Installed skill in {destination}. {cli} hooks: {config}"
               + (" (updated)" if changed else " (unchanged)"))
     if cli_argument in ("codex", "all"):
-        print("On first setup, open /hooks in Codex CLI and approve the four LoomHarness handlers.")
+        print("If Codex asks for hook trust, review and approve the four LoomHarness handlers.")
 
 
 if __name__ == "__main__":

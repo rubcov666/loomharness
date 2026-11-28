@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from unittest.mock import patch
 
 
 REPO = Path(os.environ.get("LOOMHARNESS_REPO", Path(__file__).resolve().parents[1]))
@@ -143,12 +144,26 @@ def exercise(base, custom_home, check_registry):
     assert skill.read_text(encoding="utf8") == "local edits" and config.read_bytes() == first
 
 
+def check_homebrew_interpreter(base):
+    installer = runpy.run_path(str(REPO / "install.py"))
+    python_name = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    formula = python_name.replace("python", "python@", 1)
+    old_binary = base / "Cellar" / formula / "old" / "bin" / python_name
+    stable = base / "opt" / formula / "bin" / python_name
+    for executable in (old_binary, stable):
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+    with patch.object(sys, "executable", str(old_binary)), patch.object(sys, "prefix", sys.base_prefix):
+        assert installer["hook_python"]() == stable.as_posix()
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", action="store_true", help="Also verify registration with the Codex CLI")
     args = parser.parse_args()
     check_release_hashes()
     with temporary_profile() as base:
+        check_homebrew_interpreter(base / "homebrew")
         exercise(base / "default", False, False)
         exercise(base / "custom", True, args.codex)
     print("PASS: release hash table, fresh install, repeat install, all four commands, custom paths and local edits")
