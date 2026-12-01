@@ -9,7 +9,14 @@ import re
 from pathlib import Path
 import sqlite3
 from statistics import median
+import sys
 import time
+
+try:
+    import hk
+except ImportError:
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import hk
 
 
 # Illustrative weights for comparing the same tasks: cached input is cheaper
@@ -21,12 +28,7 @@ PRICE_OUTPUT = 4.0
 
 
 def _cache_db():
-    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
-    kit = home / "loomharness"
-    legacy = home / "harness-kit"
-    if legacy.is_dir() and not kit.is_dir():
-        kit = legacy
-    path = kit / "usage-cache.sqlite3"
+    path = hk.kit_home() / "usage-cache.sqlite3"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
 

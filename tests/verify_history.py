@@ -215,8 +215,9 @@ def check_mcp_and_hooks(folder):
     assert replies[1]["protocolVersion"] == "2025-06-18" and replies[2] == {}
     assert replies[3]["protocolVersion"] == "2025-11-25" and replies[4]["isError"]
     tools = replies[5]["tools"]
-    assert len(tools) == 6 and {tool["name"] for tool in tools} == {
-        "harness_context_budget", "harness_view", "harness_find", "harness_code_map", "harness_metrics", "harness_records"}
+    assert len(tools) == 7 and {tool["name"] for tool in tools} == {
+        "harness_context_budget", "harness_view", "harness_find", "harness_code_map", "harness_metrics",
+        "harness_records", "harness_run_watch"}
     expected_annotations = {
         "readOnlyHint": True,
         "destructiveHint": False,
@@ -270,11 +271,23 @@ def check_mcp_and_hooks(folder):
     assert not hook("portable", **observations["portable"])
 
 
+def check_stage_checkpoint(folder):
+    stage = {"goal": "Finish the audit", "decisions": ["Use CSV"], "revision": "rev-2",
+             "verified": ["Totals matched audit.log"], "next": "Review exceptions"}
+    saved = run("history.py", "checkpoint", "--save", "-", cwd=folder, stdin=json.dumps(stage))
+    assert json.loads(saved) == stage
+    assert json.loads(run("history.py", "checkpoint", "--expect-revision", "rev-2", cwd=folder)) == stage
+    run("history.py", "checkpoint", "--expect-revision", "rev-3", cwd=folder, ok=False)
+    run("history.py", "checkpoint", "--save", "-", cwd=folder, stdin='{}', ok=False)
+    assert json.loads(run("history.py", "checkpoint", cwd=folder)) == stage
+
+
 if __name__ == "__main__":
     check_budgets()
     check_launch()
     with temporary_profile() as folder:
         check_replacement(folder)
         check_native_requests(folder)
+        check_stage_checkpoint(folder)
         check_mcp_and_hooks(folder)
     print("PASS: portable thresholds, native settings, two compactions, protected tool turns, hooks and MCP")

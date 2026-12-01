@@ -1,6 +1,6 @@
 # LoomHarness integrations
 
-Use compact reads, local metrics and context budgeting in MCP-capable agents. Lifecycle hooks register directly with supported CLIs or use a bridge. The board is available separately through the local CLI.
+Use compact reads, local metrics and context budgeting in MCP-capable agents. Lifecycle hooks register directly with supported CLIs or use a bridge. The board and background command runner are available through the local CLI. The same run ID can be observed through MCP. Clients with native events can wake their coordinator when the wait completes.
 
 | Client | Setup | Edit checks | Prompt hints | Coverage |
 |---|---|---|---|---|
@@ -16,7 +16,7 @@ Use compact reads, local metrics and context budgeting in MCP-capable agents. Li
 | Gemini Desktop chat | Remote MCP over HTTPS | — | — | Requires an HTTP-to-stdio wrapper |
 | Other MCP agents | `mcp_server.py` | — | — | File reads, search, maps, metrics and context budget |
 
-Codex Desktop and Claude Desktop Code use the same local command-hook settings as their CLIs. One installation serves both. [Codex hooks](https://developers.openai.com/codex/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Antigravity hooks](https://antigravity.google/docs/hooks)
+Codex Desktop and Claude Desktop Code use the same local command-hook settings as their CLIs. One installation serves both. After an update, the next prompt or supported edit callback supplies the revised workflow once per session. [Codex hooks](https://developers.openai.com/codex/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Antigravity hooks](https://antigravity.google/docs/hooks)
 
 ## Update or repair an installation
 

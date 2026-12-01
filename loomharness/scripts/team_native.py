@@ -497,6 +497,7 @@ def main(argv=None):
     if args.cmd == "status":
         print(json.dumps(read_status(root, args), ensure_ascii=False, separators=(",", ":")))
         return
+    args.native = True
     team["operate"] = operate
     team["run"](args, args.actor_id or os.environ.get("CODEX_THREAD_ID"))
 

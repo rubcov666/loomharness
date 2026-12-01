@@ -213,7 +213,9 @@ def continuing_role(root):
 
 def first_contact(root):
     root.mkdir()
-    assert cli(root, "first-chat", "intake") == {"stage": "new", "project_notes": ""}
+    intake = cli(root, "first-chat", "intake")
+    assert intake["stage"] == "new" and not intake["project_notes"]
+    assert intake["next"]["command"] == "team.py init --goal GOAL --cards -"
     assert not (root.parent / "codex").exists() and not list(root.iterdir())
     (root / "README").write_text("Goal: issue the quarterly report.\nNext: verify totals against signed source.",
                                  encoding="utf8")

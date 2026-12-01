@@ -1,5 +1,7 @@
 """Exercise the three context tools through their public commands with isolated fixtures."""
 
+from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import shutil
@@ -178,6 +180,53 @@ def verify_generic(cwd):
     assert invoke(cwd, *args, "--save").returncode != 0 and receipt.read_text() == "user data"
 
 
+def verify_background(cwd):
+    program = ("import pathlib,sys,time; time.sleep(0.35); "
+               "p=pathlib.Path('count'); p.write_text((p.read_text() if p.exists() else '')+'1'); "
+               "print('ERROR: expected diagnostic'); sys.exit(7)")
+    argv = ("start", "--id", "sample", "--revision", "rev-1", "--", sys.executable, "-c", program)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(invoke, cwd, *argv) for _ in range(2)]
+        for call in calls:
+            result = call.result()
+            assert result.returncode == 0 and json.loads(result.stdout)["run_id"] == "sample", result
+    assert invoke(cwd, "start", "--id", "sample", "--", sys.executable, "-V").returncode != 0
+    observed = invoke(cwd, "wait", "sample", "--seconds", "8")
+    result = json.loads(observed.stdout)
+    assert observed.returncode == 7 and result["state"] == "failed" and result["exit_code"] == 7
+    assert result["revision"] == "rev-1" and result["error"] == "ERROR: expected diagnostic"
+    assert (cwd / "count").read_text() == "1"
+    assert Path(result["log"]).read_text().strip() == "ERROR: expected diagnostic"
+    assert json.loads(invoke(cwd, "status", "sample").stdout) == result
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+        "name": "harness_run_watch", "arguments": {"project": str(cwd), "run_id": "sample", "wait_seconds": 1}}}
+    response = subprocess.run([sys.executable, "-I", "-X", "utf8", str(TOOL.with_name("mcp_server.py"))],
+                              cwd=cwd, input=json.dumps(request) + "\n", encoding="utf-8",
+                              capture_output=True, timeout=8, check=True)
+    reply = json.loads(response.stdout)["result"]
+    assert not reply["isError"] and json.loads(reply["content"][0]["text"]) == result
+
+    sleep_command = [sys.executable, "-c", "import time; time.sleep(15)"]
+    assert invoke(cwd, "start", "--id", "deadline", "--timeout", "0.5", "--", *sleep_command).returncode == 0
+    waiting = invoke(cwd, "wait", "deadline", "--seconds", "0")
+    assert waiting.returncode == 124
+    state = json.loads(waiting.stdout)
+    assert state["state"] == "timed_out" or state["wait_timed_out"]
+    finished = invoke(cwd, "wait", "deadline", "--seconds", "8")
+    assert finished.returncode == 124 and json.loads(finished.stdout)["state"] == "timed_out"
+
+    checks = [
+        {"name": "info", "argv": [sys.executable, "-c", "print('fields')"], "output": True},
+        {"name": "failed", "argv": [sys.executable, "-c", "raise SystemExit('error: missing result')"]},
+    ]
+    manifest = cwd / "batch.json"
+    manifest.write_text(json.dumps(checks), encoding="utf-8")
+    completed = invoke(cwd, "batch", str(manifest), "--jobs", "2")
+    first, second = json.loads(completed.stdout)
+    assert completed.returncode == 1 and first["output"] == "fields"
+    assert second["error"] == "error: missing result"
+
+
 if __name__ == "__main__":
     from project_context_cases import run_checks
     with temporary_profile() as folder:
@@ -187,6 +236,7 @@ if __name__ == "__main__":
     with temporary_profile() as cwd:
         subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
         verify_run(cwd)
+        verify_background(cwd)
         if shutil.which("codex"):
             verify_audit(cwd)
         else:

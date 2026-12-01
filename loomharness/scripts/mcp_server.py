@@ -8,6 +8,7 @@ as a stdio MCP server pointing at this file with the same Python (3.11+).
 import io
 import json
 import os
+import sqlite3
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
@@ -16,22 +17,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import context
 import history
+import hk
 import metrics
 import records
+import run_jobs
 import view
 
 NAME = "loomharness"
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
-def package_version():
-    try:
-        return (Path(__file__).resolve().parent.parent / "VERSION").read_text(encoding="utf8").strip()
-    except OSError:
-        return "unknown"
-
-
-VERSION = package_version()
+VERSION = hk.version()
 
 LOCAL_READ_ONLY_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -130,6 +126,21 @@ TOOLS = [
         },
     },
     {
+        "name": "harness_run_watch",
+        "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
+        "description": "Read a local background run or wait for its result. Start the run through the local shell.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string"},
+                "project": {"type": "string", "description": "Working directory used to start the run."},
+                "wait_seconds": {"type": "number", "minimum": 0, "maximum": 30},
+            },
+            "required": ["run_id"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "harness_records",
         "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
         "description": "Filter and summarize local log, CSV, TSV, JSON or JSONL records with source locations.",
@@ -197,6 +208,12 @@ def call_tool(name, arguments):
         data = metrics.read_series(resolve_path(args["path"], args.get("root"))) if "path" in args else args["data"]
         result = metrics.summarize(data, args.get("threshold", 0), summary=args.get("summary", False))
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    elif name == "harness_run_watch":
+        wait = args.get("wait_seconds")
+        if wait is not None and run_jobs.seconds(wait) > 30:
+            raise ValueError("Use a wait of up to 30 seconds in the MCP tool.")
+        result = run_jobs.watch(args.get("project") or os.getcwd(), args["run_id"], wait=wait)
+        text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     elif name == "harness_records":
         path = resolve_path(args["path"], args.get("root"))
         text = records.compact(records.inspect(path, source_format=args.get("format","auto"),
@@ -227,7 +244,7 @@ def handle(message):
         try:
             content = call_tool(params.get("name"), params.get("arguments"))
             return {"result": {"content": content, "isError": False}}
-        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, sqlite3.Error) as exc:
             return {"result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}}
     if method in ("notifications/initialized", "notifications/cancelled"):
         return None

@@ -6,6 +6,10 @@ The default trigger is the smaller of 256,000 tokens and 75% of the window. The 
 
 Preserve exact requirements and exceptions, owner decisions, the open question, IDs and source links. Keep the latest messages and each unfinished tool call with its entire result. Summarize completed work and link its source. After compaction, check these facts and the next input size with the client. Compare equally correct outcomes, including summary and reread costs.
 
+## Stage handoffs across clients
+
+Save a brief project handoff with `history.py checkpoint --save stage.json` or pipe JSON to `--save -`. Include `goal`, `decisions` as a list, `verified` as a list with evidence links, and `next`. Supply `revision` for revision-specific checks. Read the default checkpoint with `history.py checkpoint`. Pass `--expect-revision REV` to validate it against the current candidate. Use separate `--path` files for independent workstreams.
+
 ## Accounting for summaries
 
 Send only the data needed for each decision, starting with the first request. Save full output with `context.py run --log` and select relevant content with `view.py --find` or `--fields`. For large repeated reads, `view.py --receipt new` returns a receipt with the data. Reuse it while the previous view remains available to the agent. Retrieve an excerpt again if that view is lost. MCP exposes the same option as `harness_view.receipt`. [Reading sources](context.md#excerpts-and-versions)

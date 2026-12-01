@@ -30,6 +30,21 @@ PYTHON_CHECKS = (
 )
 
 
+def has_jdk():
+    for tool in ("java", "javac"):
+        executable = shutil.which(tool)
+        if not executable:
+            return False
+        try:
+            result = subprocess.run([executable, "-version"], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+        if result.returncode:
+            return False
+    return True
+
+
 def main():
     if not shutil.which("git"):
         sys.exit("Local verification requires Git on PATH.")
@@ -50,7 +65,7 @@ def main():
         commands.extend(([node, "tests/verify_tool_examples.cjs"], [node, "tests/verify_opencode.mjs"]))
     else:
         print("SKIP: JavaScript and OpenCode checks (Node.js unavailable).", flush=True)
-    if shutil.which("java") and shutil.which("javac"):
+    if has_jdk():
         commands.append([*python, "tests/verify_javac.py"])
     else:
         print("SKIP: Java compilation checks (JDK unavailable).", flush=True)

@@ -1,10 +1,12 @@
 """Offline check for named native roles and the existing board protocol."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -45,8 +47,13 @@ def main():
                  *flags, actor=actor)
             return revision
 
-        call("init", "--goal", "Make the documentation usable", "--slots", 3,
-             "--simple-model", "example-worker", "--strong-model", "example-reviewer")
+        assert call("intake")["next"]["command"] == "team.py native init --goal GOAL --cards -"
+        profile = Path(env["CODEX_HOME"])
+        profile.mkdir()
+        with closing(sqlite3.connect(profile / "state_1.sqlite")) as db, db:
+            db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT)")
+            db.execute("INSERT INTO threads VALUES ('lead','example-current','high')")
+        call("init", "--goal", "Make the documentation usable", "--slots", 3)
         call("organize", "-", "--slots", 3, "--git", "none", stdin=json.dumps({
             "navigation": "Own navigation", "style": "Own visual style", "docs": "Own documentation",
         }))
@@ -62,6 +69,7 @@ def main():
         call("dispatch", first, "--agent-role", "analyst", error="edit the open card")
         route = call("dispatch", first, "--available", "none")
         assert route["taskName"] == "designer" and route["operation"] == "spawn_agent"
+        assert route["model"] == "example-current" and route["thinking"] == "high"
         designer = "/root/designer"
         ticket = route["brief"]["ticket"]
         call("dispatch", second, "--agent-role", "designer", "--available", "none", error="already assigned")

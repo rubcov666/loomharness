@@ -258,6 +258,10 @@ def initialize(db, a, actor):
                 "use the saved model choice or update it with model-choice")
     else:
         simple, strong = a.simple_model, a.strong_model
+        if simple is None and strong is None:
+            current = model_policy["coordinator_profile"](actor)
+            if current:
+                simple = strong = current[0]
         require(simple and strong, "confirm a model choice or supply --simple-model and --strong-model")
     now = time.time()
     db.execute("""INSERT INTO project(id,goal,lead,mode,slots,hours_per_role,simple_model,strong_model,created)
@@ -548,7 +552,7 @@ def operate(db, root, a, actor):
     return {"id": a.id, "state": db.execute("SELECT state FROM tasks WHERE id=?", (a.id,)).fetchone()[0]}
 
 
-def intake(root, path, actor):
+def intake(root, path, actor, *, native=False):
     """Discover an existing team before reading project notes or asking the owner."""
     if (root / "AGENT_STOP").exists():
         return {"stage": "stopped"}
@@ -583,7 +587,10 @@ def intake(root, path, actor):
     read = hk.load("plan")
     docs = (*read["DEFAULT_DOCS"], "BRIEF.md", "README.md", "README.txt", "README", "Описание.md")
     notes = read["for_prompt"](root, "what is next", default_docs=docs, budget=2000)
-    result = {"stage": "new", "project_notes": notes}
+    command = "team.py native init" if native else "team.py init"
+    result = {"stage": "new", "project_notes": notes,
+              "next": {"action": "init", "command": command + " --goal GOAL --cards -",
+                       "when": "delegation is authorized and the work is substantive"}}
     if policy:
         result["git"] = policy
     if saved_models:
@@ -639,7 +646,7 @@ def run(a, actor, *, stdout=None, stderr=None):
         return
     path = board_path(root)
     if a.cmd == "intake":
-        print(json.dumps(intake(root, path, actor), ensure_ascii=False), file=stdout)
+        print(json.dumps(intake(root, path, actor, native=getattr(a, "native", False)), ensure_ascii=False), file=stdout)
         return
     if a.cmd == "model-choice":
         result = choose_models(root, path, a, actor, stderr=stderr)

@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import runpy
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -16,6 +15,8 @@ import time
 from unittest.mock import patch
 
 from verify_team import SCRIPTS, add, cli, init
+
+from verify_local import has_jdk
 
 
 def run_script(script, *args, cwd, env, ok=True, input=None):
@@ -148,7 +149,7 @@ if __name__ == "__main__":
                 (base / name).mkdir()
             review_run_log(base / "review")
             wal_mode(base / "board", os.environ)
-            if shutil.which("java") and shutil.which("javac"):
+            if has_jdk():
                 javac_stamps(base / "javac")
             else:
                 print("SKIP: javac stamps (JDK unavailable)")

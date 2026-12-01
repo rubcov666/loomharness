@@ -15,7 +15,15 @@ from pathlib import Path
 _CACHE = {}
 
 
-def kit_home(base=None):
+def version(skill=None):
+    try:
+        root = Path(skill) if skill is not None else Path(__file__).resolve().parents[1]
+        return (root / "VERSION").read_text(encoding="utf-8").strip() or "unknown"
+    except OSError:
+        return "unknown"
+
+
+def profile_home(base=None):
     """Installation data directory under $CODEX_HOME/loomharness.
 
     Continue using the legacy harness-kit directory when it is the only one.
@@ -29,6 +37,14 @@ def kit_home(base=None):
     if legacy.is_dir() and not current.is_dir():
         return legacy
     return current
+
+
+def kit_home(base=None):
+    """Keep CLI state in the workspace when a launcher supplies a data directory."""
+    local = os.environ.get("LOOMHARNESS_HOME")
+    if base is None and local:
+        return Path(local).expanduser().resolve()
+    return profile_home(base)
 
 
 def load(name):

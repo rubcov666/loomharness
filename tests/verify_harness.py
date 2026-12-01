@@ -105,19 +105,35 @@ with tempfile.TemporaryDirectory() as fixture:
     assert "Project hooks enabled." in first_enabled and by_request in first_enabled and "scripts/view.py" in first_enabled
     assert "rg -n -C 2" in first_enabled and "30 seconds" in first_enabled
     assert "references/team.md" in first_enabled
-    assert "interactive model-choice flow" in first_enabled
+    assert "init --goal GOAL --cards -" in first_enabled
+    assert "then start or reuse its exact role" in first_enabled
     assert not (Path(env["CODEX_HOME"]) / "loomharness" / "teams").exists()
     # A repeat SessionStart of the same chat injects nothing (receipt dedup).
     assert event("SessionStart") is None
     assert event("UserPromptSubmit", prompt="Continue the investigation") is None
     old_chat = {"session": "already-open", "prompt": "Check all logs"}
-    old_key = "project-v8\0already-open\0" + os.path.normcase(str(root.resolve()))
+    old_key = json.dumps(["project", False, "1.3.0", "already-open", os.path.normcase(str(root.resolve()))])
     with closing(sqlite3.connect(Path(env["CODEX_HOME"]) / "loomharness/projects.sqlite3")) as db, db:
         db.execute("INSERT INTO delegation_notices VALUES (?)", (hashlib.sha256(old_key.encode()).digest(),))
     new_hint = note(event("UserPromptSubmit", **old_chat))
     assert by_request in new_hint and "rg -n -C 2" in new_hint and "30 seconds" in new_hint
+    version = (script.parents[1] / "VERSION").read_text(encoding="utf-8").strip()
+    assert f"LoomHarness {version} workflow." in new_hint
     assert "references/team.md" in new_hint
     assert event("UserPromptSubmit", **old_chat) is None
+    doctor = json.loads(run("doctor", "--recorded-only"))
+    assert doctor["runtimeVersion"] == version and not doctor["teamBoard"]
+    assert doctor["lastHook"]["workflowVersion"] == version
+    assert doctor["codexRegistry"]["status"] == "not_queried"
+    live_edit = {"session": "live-edit", "target": "docs/guide.md"}
+    assert f"LoomHarness {version} workflow." in note(event("PreToolUse", **live_edit))
+    assert event("PreToolUse", **live_edit) is None
+    assert event("UserPromptSubmit", session="live-edit", prompt="Continue") is None
+    checkpoint = root / ".loomharness" / "checkpoint.json"
+    checkpoint.parent.mkdir(exist_ok=True)
+    checkpoint.write_text("{}", encoding="utf-8")
+    assert "history.py checkpoint" in note(event("SessionStart", source="compact"))
+    checkpoint.unlink()
     subprocess.run([sys.executable, "-I", "-X", "utf8", str(script.with_name("team.py")), "init",
                     "--goal", "Review first request", "--simple-model", "simple", "--strong-model", "strong"],
                    env=env, cwd=root, check=True, capture_output=True)

@@ -70,6 +70,27 @@ def compact_powershell(line):
     return visible if visible.strip() else ""
 
 
+def first_diagnostic(path):
+    """Return one bounded diagnostic from the start or end of a failed command log."""
+    try:
+        with path.open("rb") as stream:
+            sample = stream.read(4096)
+            if stream.seek(0, os.SEEK_END) > 4096:
+                stream.seek(max(4096, stream.tell() - 4096))
+                sample += b"\n" + stream.read(4096)
+    except OSError:
+        return None
+    lines = (ANSI.sub("", compact_powershell(line)).strip()
+             for line in sample.decode("utf-8-sig", "replace").splitlines())
+    fallback = None
+    for line in filter(None, lines):
+        if DIAGNOSTIC.search(line):
+            return line[:240]
+        if fallback is None:
+            fallback = line[:240]
+    return fallback
+
+
 def capture(args):
     command = args.argv
     if command[:1] != ["--"] or len(command) < 2:
@@ -479,8 +500,29 @@ def main():
     identity.add_argument("--artifact", type=Path)
     identity.add_argument("--build-report", type=Path)
     build.add_argument("--require", action="append", default=[], metavar="RUN", help="require this run label")
+    begin = sub.add_parser("start", help="start a tracked background command")
+    begin.add_argument("--id", dest="run_id")
+    begin.add_argument("--revision", help="artifact or source revision under test")
+    begin.add_argument("--timeout", type=float, help="maximum command runtime in seconds")
+    begin.add_argument("argv", nargs=argparse.REMAINDER)
+    sub.add_parser("status", help="read one background run").add_argument("run_id")
+    wait = sub.add_parser("wait", help="wait for a run to finish, fail or reach a deadline")
+    wait.add_argument("run_id")
+    wait.add_argument("--seconds", type=float, default=60, help="maximum observation time")
+    checks = sub.add_parser("batch", help="run a manifest and report one result per check")
+    checks.add_argument("manifest", type=Path)
+    checks.add_argument("--jobs", type=int, default=1, help="parallel checks with independent resources")
     args = parser.parse_args()
     cwd = Path.cwd().resolve()
+    if args.action in ("start", "status", "wait", "batch"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import sqlite3
+        import run_jobs
+
+        try:
+            return run_jobs.run(cwd, args)
+        except sqlite3.Error as error:
+            sys.exit(str(error))
     if args.action in ("symbol", "build-check"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import hk

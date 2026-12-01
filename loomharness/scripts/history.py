@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 DEFAULT_TRIGGER = 256_000
@@ -214,6 +215,36 @@ def read_object(path):
     return obj
 
 
+def stage_checkpoint(path, *, source=None, expect_revision=None):
+    if source == "-":
+        snapshot = json.load(sys.stdin)
+    else:
+        snapshot = read_object(source or path)
+    required = {"goal", "decisions", "verified", "next"}
+    if (not isinstance(snapshot, dict) or not required <= set(snapshot) <= required | {"revision"}
+            or any(not isinstance(snapshot[key], str) or not snapshot[key].strip()
+                   for key in ("goal", "next", "revision") if key in snapshot)
+            or any(not isinstance(snapshot[key], list) or not all(isinstance(item, str) and item.strip()
+                   for item in snapshot[key]) for key in ("decisions", "verified"))):
+        raise ValueError("Supply goal, decisions, verified, next and an optional revision.")
+    if expect_revision is not None and snapshot.get("revision") != expect_revision:
+        raise ValueError("The checkpoint is for a different revision. Refresh verification before reuse.")
+    data = json.dumps(snapshot, ensure_ascii=False, separators=(",", ":"))
+    if len(data.encode("utf-8")) > 8192:
+        raise ValueError("Keep the checkpoint within 8192 bytes and link to full evidence.")
+    if source is not None:
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+            try:
+                stream.write(data + "\n")
+                stream.close()
+                temporary.replace(path)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return snapshot
+
+
 def launch(client, window, trigger_cap, argv, **costs):
     settings = budget(window, trigger_cap=trigger_cap, client=client, **costs)["adapter"]
     if settings["kind"] != "native" or "settings" in settings:
@@ -251,16 +282,23 @@ def main():
     compact = commands.add_parser("apply", help="Build the replacement model input on stdout.")
     compact.add_argument("snapshot")
     compact.add_argument("checkpoint")
+    stage = commands.add_parser("checkpoint", help="save or read a compact handoff for a stage")
+    stage.add_argument("--path", type=Path, default=Path(".loomharness/checkpoint.json"))
+    stage.add_argument("--save", dest="source", help="JSON file or - for stdin")
+    stage.add_argument("--expect-revision")
     args = vars(parser.parse_args())
     command = args.pop("command")
     if command == "launch":
         return launch(**args)
     if command == "budget":
         result = budget(**args)
+    elif command == "checkpoint":
+        result = stage_checkpoint(**args)
     else:
         snapshot = read_object(args["snapshot"])
         result = plan(snapshot) if command == "plan" else apply_checkpoint(snapshot, read_object(args["checkpoint"]))
-    print(json.dumps(result, ensure_ascii=True, allow_nan=False))
+    separators = (",", ":") if command == "checkpoint" else None
+    print(json.dumps(result, ensure_ascii=True, allow_nan=False, separators=separators))
 
 
 if __name__ == "__main__":

@@ -7,6 +7,14 @@
 **audit.** Run from the chat's working directory. The command reads the effective local Codex CLI configuration, compares discovered instruction files with the CLI preview and lists configured MCP servers and duplicate lines. Without preview support it labels the report as an estimate. It accounts for global instructions, the project root and nested folders, AGENTS.override.md precedence, fallback names and the project byte limit. Matches shorter than 24 characters are omitted. Review duplicates in context, since independent projects can need the same rule. App plugins and instructions injected by the chat are outside the audit.
 
 **map.** Search UTF-8 text with any extension, including extensionless files. Results give file paths, line numbers and recognized declaration names. In Git the command uses tracked and untracked files and repository ignore rules. Outside Git it uses ripgrep's file list when available. The fallback walker skips hidden directories, symlinks, node_modules and __pycache__, without applying Git or ripgrep ignore files. Binary files and files over 1 MiB are excluded. Use the native application for structured documents.
+## Background commands and batches
+
+Use `context.py start --id ID --revision REV -- PROGRAM ARGS` for a long noninteractive command. Capture the returned run ID. `context.py wait ID --seconds 60` waits in the local process for completion, failure or its wait deadline. Use the longest bounded wait the host supports. `status ID` returns immediately. The record includes exit code, elapsed time, the supplied revision and an unmodified local log. If a wait yields a running ID, resume that wait on the same ID. The read-only MCP tool `harness_run_watch` accepts the project directory and run ID.
+
+An explicit ID identifies one launch in its project. Resubmitting the same command, revision and timeout returns its existing record. A changed request needs a new ID. `--timeout` on start is the command deadline. A wait deadline only ends observation. If the worker loses its heartbeat, check the original output and the external system before repeating the action.
+
+Use `context.py batch checks.json` for checks that are ready for the same revision. The manifest is a JSON array with a unique `name` and `argv` list per check. Set `"output": true` where a short successful result is needed. The batch returns one result per check and saves each full log. Use `--jobs N` for checks with independent write scopes.
+
 ## Build evidence and method definitions
 
 For saved test results, run `context.py build-check evidence/validation-index.json --artifact dist/app.jar`. Alternatively, pass a known `--revision SHA256` or `--build-report build.json` containing `candidateSha256` and optionally `runtimeSha256`. When both hashes are present they must match. The report includes the SHA, passed, failed, skipped and unconfirmed runs, passed assertions, the first problem and the full report path.

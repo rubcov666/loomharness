@@ -16,7 +16,7 @@ import sys
 import tempfile
 import time
 import tomllib
-from contextlib import closing
+from contextlib import closing, nullcontext
 
 try:
     import hk
@@ -124,7 +124,8 @@ def board_settings(root):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as team:
         names = {r[0] for r in team.execute("SELECT name FROM sqlite_master WHERE name IN ('project','git_policy')")}
         policy = team.execute("SELECT mode,directory FROM git_policy WHERE id=1").fetchone() if "git_policy" in names else None
-        return "project" in names, policy
+        has_team = "project" in names and team.execute("SELECT 1 FROM project LIMIT 1").fetchone() is not None
+        return has_team, policy
 
 
 def selected_git_status(root, board=None):
@@ -136,13 +137,20 @@ def selected_git_status(root, board=None):
 
 
 def open_preferences():
-    base = data_directory()
+    base = hk.profile_home()
     base.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(base / "projects.sqlite3", timeout=3)
     db.execute("CREATE TABLE IF NOT EXISTS projects (root TEXT PRIMARY KEY, enabled INTEGER NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS questions (session TEXT PRIMARY KEY, root TEXT NOT NULL)")
     db.execute("CREATE TABLE IF NOT EXISTS delegation_notices (receipt BLOB PRIMARY KEY) WITHOUT ROWID")
     return db
+
+
+def read_preferences():
+    path = hk.profile_home() / "projects.sqlite3"
+    if not path.is_file():
+        return nullcontext(None)
+    return closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True))
 
 
 def project_choice(db, cwd, *, reading_from_subdir=False):
@@ -176,21 +184,25 @@ def session_hint(db, root, session, *, only_if_new=False, board=None):
     if (root / "AGENT_STOP").exists():
         return "AGENT_STOP: stop work and report status in the user's language."
     has_team, policy = board if board is not None else board_settings(root)
+    version = hk.version()
     if session:
-        version = ("team-org-v11" if has_team else "project-v14") + ("-git" if policy else "")
-        receipt = hashlib.sha256((version + "\0" + session + "\0" + os.path.normcase(str(root))).encode("utf8")).digest()
+        scope = ["team" if has_team else "project", bool(policy), version, session, os.path.normcase(str(root))]
+        receipt = hashlib.sha256(json.dumps(scope).encode("utf-8")).digest()
         inserted = db.execute("INSERT OR IGNORE INTO delegation_notices VALUES (?)", (receipt,)).rowcount
         if only_if_new and not inserted:
             return None
     if has_team:
-        team_hint = ("Run team.py intake to find your role. The coordinator is the product manager. Assign substantive "
-                     "work to agents by role and dispatch ready cards before quick independent work. In Codex, use team.py native "
-                     "status and reuse the exact named role. Workers claim tickets and report blockers to the coordinator. "
-                     "The coordinator asks the owner and wakes the reviewer on a submitted revision (references/team.md). ")
+        team_hint = ("Run team.py intake to find your role. The coordinator is the product manager. Use team.py native status "
+                     "in Codex and dispatch ready cards to named role agents before quick independent work. "
+                     "Workers claim tickets and report blockers. The coordinator asks the owner and wakes the reviewer "
+                     "on a submitted revision (references/team.md). ")
     else:
-        team_hint = ("Handle quick tasks here. When delegation is authorized for substantive work, act as product manager "
-                     "and assign it to role agents. Use team.py native in Codex. While workers run, take one quick independent "
-                     "planned step or wait (references/team.md). Use the interactive model-choice flow for a new team. ")
+        team_hint = ("Handle a quick task here. For substantive work with authorized delegation, run team.py native intake "
+                     "in Codex with named agent tools, or team.py intake with the configured driver elsewhere. "
+                     "For stage=new, run init --goal GOAL --cards - with scoped role cards. Use the coordinator's current "
+                     "model when available. Reserve the first ready card with dispatch, then start or reuse its exact role "
+                     "through the host tool before doing quick independent work. If the host cannot delegate, work locally. "
+                     "See references/team.md for the card format. ")
     git_hint = ""
     if not policy:
         git_hint = "At first planning, confirm the project's Git choice and save it with team.py git-choice. "
@@ -202,10 +214,14 @@ def session_hint(db, root, session, *, only_if_new=False, board=None):
     )
     if fallback := read_review_fallback():
         delegation += f"If current settings cannot be resolved or inherited, the configured read-only fallback is {fallback}. "
-    return (REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT + delegation +
+    return (workflow_prefix(version) + " " + REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT + delegation +
             "Append the file path to the command below. Use --start/--lines for lines, --find for text, "
             "--fingerprint for SHA-256, --fields for JSON fields.\n"
             + view_command() + "\n")
+
+
+def workflow_prefix(version):
+    return f"LoomHarness {version} workflow."
 
 
 def activation_prompt(client):
@@ -545,6 +561,14 @@ def patch_targets(cwd, tool_input):
     return targets
 
 
+def workflow_emitted(db, cwd, session):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='hook_versions'").fetchone():
+        return False
+    row = db.execute("SELECT workflow_version FROM hook_versions WHERE cwd=? AND session=?",
+                     (os.path.normcase(str(cwd)), session)).fetchone()
+    return row == (hk.version(),)
+
+
 def on_event(db, event):
     cwd = Path(event["cwd"]).resolve()
     name = event["hook_event_name"]
@@ -565,10 +589,15 @@ def on_event(db, event):
     if name == "SessionStart":
         board = board_settings(root)
         hint = session_hint(db, root, session, only_if_new=True, board=board)
-        if hint is None:
-            return None
-        status = selected_git_status(root, board=board)
-        return context(name, hint + (" " + status if status else ""))
+        if hint:
+            status = selected_git_status(root, board=board)
+            if status:
+                hint += " " + status
+        if (event.get("source") in {"compact", "resume"} and not (root / "AGENT_STOP").exists()
+                and (root / ".loomharness" / "checkpoint.json").is_file()):
+            resume = "Read the saved stage with history.py checkpoint before repeating verified work."
+            hint = f"{hint}\n{resume}" if hint else resume
+        return context(name, hint) if hint else None
     if name == "Stop" and not event.get("stop_hook_active"):
         status = selected_git_status(root)
         return {"systemMessage": status} if status.startswith("Git:") else None
@@ -583,6 +612,10 @@ def on_event(db, event):
                             for p in targets)
         if touches_state and not fresh_evidence(root, event.get("session_id"), protected):
             return deny("Before editing state, open the evidence with harness.py read in this chat.")
+        if session and event.get("client") in {"codex", "claude"} and not workflow_emitted(db, cwd, session):
+            hint = session_hint(db, root, session, only_if_new=True)
+            if hint:
+                return context(name, hint)
     return None
 
 
@@ -607,6 +640,32 @@ def cheap_hook_result(event):
     return None
 
 
+def record_callback(db, event, result, cli):
+    cwd = os.path.normcase(str(Path(event["cwd"]).resolve()))
+    session = event["session_id"]
+    now = time.time()
+    version = hk.version()
+    message = (result or {}).get("hookSpecificOutput", {}).get("additionalContext", "")
+    message = message.removeprefix("Project hooks enabled. Briefly confirm in the user's language and continue their task. ")
+    workflow = message.startswith(workflow_prefix(version))
+    db.execute("PRAGMA busy_timeout=0")
+    db.execute("BEGIN IMMEDIATE")
+    db.execute("""CREATE TABLE IF NOT EXISTS hook_events (
+        cwd TEXT, session TEXT, event TEXT, client TEXT, at REAL,
+        PRIMARY KEY(cwd, session)) WITHOUT ROWID""")
+    # Keep the older callback table writable by earlier installations during a rollback.
+    db.execute("""CREATE TABLE IF NOT EXISTS hook_versions (
+        cwd TEXT, session TEXT, at REAL, version TEXT, workflow_version TEXT, workflow_at REAL,
+        PRIMARY KEY(cwd, session)) WITHOUT ROWID""")
+    db.execute("INSERT OR REPLACE INTO hook_events VALUES(?,?,?,?,?)",
+               (cwd, session, event["hook_event_name"], cli, now))
+    db.execute("""INSERT INTO hook_versions VALUES(?,?,?,?,?,?)
+        ON CONFLICT(cwd, session) DO UPDATE SET at=excluded.at, version=excluded.version,
+        workflow_version=coalesce(excluded.workflow_version,hook_versions.workflow_version),
+        workflow_at=coalesce(excluded.workflow_at,hook_versions.workflow_at)""",
+        (cwd, session, now, version, version if workflow else None, now if workflow else None))
+
+
 def run_hook(cli):
     # Normalize the client event, filter irrelevant calls, process the
     # canonical event and emit a client-specific decision.
@@ -624,13 +683,7 @@ def run_hook(cli):
             # Record only callbacks handled above. Ordinary PreToolUse keeps its DB-free path.
             try:
                 with db:
-                    db.execute("PRAGMA busy_timeout=0")
-                    db.execute("""CREATE TABLE IF NOT EXISTS hook_events (
-                        cwd TEXT, session TEXT, event TEXT, client TEXT, at REAL,
-                        PRIMARY KEY(cwd, session)) WITHOUT ROWID""")
-                    db.execute("INSERT OR REPLACE INTO hook_events VALUES(?,?,?,?,?)",
-                               (os.path.normcase(str(Path(event["cwd"]).resolve())), event["session_id"],
-                                event["hook_event_name"], cli, time.time()))
+                    record_callback(db, event, result, cli)
             except sqlite3.Error:
                 pass  # A diagnostic receipt must not change a hook decision.
 
@@ -699,11 +752,10 @@ def hook_registry(cwd, executable, *, installed_only=False):
 def observed_project(cwd, session=None):
     from datetime import datetime, timezone
 
-    prefs = data_directory() / "projects.sqlite3"
     root, enabled = project_choice(None, cwd)
     last = None
-    if prefs.is_file():
-        with closing(sqlite3.connect(prefs.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    with read_preferences() as db:
+        if db is not None:
             root, enabled = project_choice(db, cwd)
             if session and db.execute("SELECT 1 FROM sqlite_master WHERE name='hook_events'").fetchone():
                 row = db.execute("SELECT event,client,at FROM hook_events WHERE cwd=? AND session=?",
@@ -711,18 +763,30 @@ def observed_project(cwd, session=None):
                 if row:
                     last = {"event": row[0], "client": row[1],
                             "at": datetime.fromtimestamp(row[2], timezone.utc).isoformat()}
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='hook_versions'").fetchone():
+                        receipt = db.execute("""SELECT at,version,workflow_version,workflow_at FROM hook_versions
+                            WHERE cwd=? AND session=?""", (os.path.normcase(str(cwd)), session)).fetchone()
+                        if receipt and receipt[0] == row[2]:
+                            last["version"] = receipt[1]
+                        if receipt and receipt[2]:
+                            last["workflowVersion"] = receipt[2]
+                            last["workflowAt"] = datetime.fromtimestamp(receipt[3], timezone.utc).isoformat()
     return root, enabled, last
 
 
-def doctor(executable):
+def doctor(executable, *, recorded_only=False):
     import socket
 
     cwd = Path.cwd().resolve()
     session = os.environ.get("CODEX_THREAD_ID")
     root, enabled, last = observed_project(cwd, session)
+    registry = {"status": "not_queried"} if recorded_only else hook_registry(cwd, executable)
     print(json.dumps({"host": socket.gethostname(), "transport": "ssh" if os.environ.get("SSH_CONNECTION") else "local",
                       "cwd": str(cwd), "project": str(root), "session": session, "projectEnabled": enabled,
-                      "userHookFile": installed_hook_file(), "codexRegistry": hook_registry(cwd, executable),
+                      "runtimeVersion": hk.version(),
+                      "installedHookVersion": hk.version(Path.home() / ".agents/skills/loomharness"),
+                      "teamBoard": board_settings(root)[0],
+                      "userHookFile": installed_hook_file(), "codexRegistry": registry,
                       "lastHook": last}, ensure_ascii=False))
 
 
@@ -810,6 +874,8 @@ def main():
         commands.add_parser(name)
     diagnose = commands.add_parser("doctor", help="inspect project choice, Codex registry and latest observed callback")
     diagnose.add_argument("--codex", help="Codex executable used by the host application")
+    diagnose.add_argument("--recorded-only", action="store_true",
+                          help="read declared hooks and the last callback without starting Codex")
     activation = commands.add_parser("setup", help="show the project's hook activation question and next steps")
     activation.add_argument("--cli", default="codex", choices=SETUP_CLIENTS)
     activation.add_argument("--codex", help="Codex executable used by the host application")
@@ -831,10 +897,14 @@ def main():
         run_hook(args.cli)
         return
     if args.command == "doctor":
-        doctor(args.codex)
+        doctor(args.codex, recorded_only=args.recorded_only)
         return
     if args.command == "setup":
         setup(args.cli, args.codex, activate=args.activate)
+        return
+    if args.command in {"status", "read"}:
+        with read_preferences() as db:
+            dispatch(db, args)
         return
     with closing(open_preferences()) as db, db:
         dispatch(db, args)
