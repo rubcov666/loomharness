@@ -408,6 +408,16 @@ def show_card(db, project, task_id, actor, brief=False):
     return dict(card, thread=thread, prerequisites=ready_dependencies(db, task_id))
 
 
+def resource_policy(root):
+    if harness_ns["observed_project"](root)[1]:
+        return hk.load("resources")["policy"](root)
+    return None
+
+
+def resource_defer(pressure):
+    return {"operation": "defer", "reason": "resource_pressure", "resources": pressure}
+
+
 def operate(db, root, a, actor):
     if a.cmd == "init":
         require(actor, "missing CODEX_THREAD_ID")
@@ -425,6 +435,14 @@ def operate(db, root, a, actor):
         return initiative["pulse"](db, p, plan(db, p, True, with_offers=True))
     require(actor or a.cmd in ("roster", "job"), "missing CODEX_THREAD_ID")
     lead = actor == p["lead"]
+    pressure = getattr(a, "resource_policy", None)
+    if lead and not p["paused"] and not getattr(a, "native", False) and pressure and pressure["level"] in {"critical", "elevated"}:
+        cap = hk.load("resources")["limit"](pressure, p["slots"])
+        active = db.execute("SELECT count(*) FROM tasks WHERE state IN ('reserved','working')").fetchone()[0]
+        if flow["enabled"](db):
+            active += db.execute("SELECT count(*) FROM jobs WHERE state IN ('offered','active')").fetchone()[0]
+        if not cap or active >= cap:
+            return resource_defer(pressure)
     if a.cmd == "handoff":
         # The surrounding IMMEDIATE transaction serializes transfers, even for pre-handoff boards.
         db.execute("""CREATE TABLE IF NOT EXISTS lead_handoffs (
@@ -655,7 +673,7 @@ def run(a, actor, *, stdout=None, stderr=None):
     if a.cmd == "inbox":
         require(path.is_file(), "no team board for this project")
         observe = hk.load("inbox")["observe"]
-        result = observe(path, root, a, actor, plan, initiative, flow, show_card)
+        result = observe(path, root, a, actor, plan, initiative, flow, show_card, resource_policy)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")), file=stdout)
         return
     if a.cmd == "usage":
@@ -674,6 +692,10 @@ def run(a, actor, *, stdout=None, stderr=None):
         return
     if a.cmd == "review-test":
         require(path.is_file(),"no team board for this project")
+        pressure = resource_policy(root)
+        if pressure and pressure["level"] == "critical":
+            print(json.dumps(resource_defer(pressure), separators=(",", ":")), file=stdout)
+            sys.exit(75)
         sys.exit(queue["run_test"](path,root,a,actor,flow["verify_candidate"], stdout=stdout, stderr=stderr))
     if a.cmd == "model-score":
         require(path.is_file(),"no team board for this project")
@@ -697,6 +719,8 @@ def run(a, actor, *, stdout=None, stderr=None):
         path.parent.mkdir(parents=True, exist_ok=True)
     else:
         require(path.is_file(), "no team board for this project")
+    if a.cmd in {"dispatch", "review", "review-next", "delivery"}:
+        a.resource_policy = resource_policy(root)
     with closing(sqlite3.connect(path, timeout=8)) as db, db:
         db.row_factory = sqlite3.Row
         # WAL lets readers (inbox watch, usage) keep working while a writer
@@ -711,7 +735,7 @@ def run(a, actor, *, stdout=None, stderr=None):
             require(a.cmd == "git-choice", "no team board for this project")
             result = flow["save_git"](db, root, a)
     # A coordinator can shorten the brief. Also deliver the handoff rule to the actual assignee.
-    if a.cmd in ("dispatch", "review", "delivery"):
+    if a.cmd in ("dispatch", "review", "delivery") and "brief" in result:
         result["brief"]["on_blocker"] = ON_BLOCKER
     elif a.cmd in ("claim", "job-claim"):
         result["on_blocker"] = ON_BLOCKER

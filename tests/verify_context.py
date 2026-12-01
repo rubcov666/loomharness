@@ -221,7 +221,11 @@ def verify_background(cwd):
     ]
     manifest = cwd / "batch.json"
     manifest.write_text(json.dumps(checks), encoding="utf-8")
-    completed = invoke(cwd, "batch", str(manifest), "--jobs", "2")
+    from verify_resources import NORMAL, cache_sample
+
+    profile = cwd / "batch-profile"
+    cache_sample(profile, NORMAL)
+    completed = invoke(cwd, "batch", str(manifest), "--jobs", "2", env=dict(os.environ, CODEX_HOME=str(profile)))
     first, second = json.loads(completed.stdout)
     assert completed.returncode == 1 and first["output"] == "fields"
     assert second["error"] == "error: missing result"

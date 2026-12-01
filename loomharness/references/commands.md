@@ -15,6 +15,14 @@ An explicit ID identifies one launch in its project. Resubmitting the same comma
 
 Use `context.py batch checks.json` for checks that are ready for the same revision. The manifest is a JSON array with a unique `name` and `argv` list per check. Set `"output": true` where a short successful result is needed. The batch returns one result per check and saves each full log. Use `--jobs N` for checks with independent write scopes.
 
+## Resource checks
+
+Use `context.py resources` before a deployment, integration test or expensive build. It returns CPU, memory, available disk space and read and write rates where the OS exposes them. It also reports disk busy time and memory commit pressure on supporting hosts. The coordinator and workers share a short-lived reading. Use `harness_resource_status` in an MCP client for the local reading.
+
+Use `context.py start --heavy --id ID -- PROGRAM ARGS` for guarded commands. Parallel batches and boards with LoomHarness enabled also account for resource pressure. Elevated pressure limits new parallel work. Critical pressure defers new work with exit 75 for guarded commands. Keep the same run ID when retrying a deferred start. Use ready quick steps while heavy operations wait.
+
+When Windows SSH diagnostics are authorized, pass `--windows-host ALIAS` and optionally `--ssh-config FILE`. A fixed read-only counter probe runs with its own deadline on Windows and shares its result across requests. Pass the same options to a guarded start or batch that targets that host. Remote probe failures defer those guarded launches. Review the saved operation result before retrying a workload after an SSH timeout.
+
 ## Build evidence and method definitions
 
 For saved test results, run `context.py build-check evidence/validation-index.json --artifact dist/app.jar`. Alternatively, pass a known `--revision SHA256` or `--build-report build.json` containing `candidateSha256` and optionally `runtimeSha256`. When both hashes are present they must match. The report includes the SHA, passed, failed, skipped and unconfirmed runs, passed assertions, the first problem and the full report path.

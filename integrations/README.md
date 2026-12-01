@@ -1,6 +1,6 @@
 # LoomHarness integrations
 
-Use compact reads, local metrics and context budgeting in MCP-capable agents. Lifecycle hooks register directly with supported CLIs or use a bridge. The board and background command runner are available through the local CLI. The same run ID can be observed through MCP. Clients with native events can wake their coordinator when the wait completes.
+Use compact reads, local metrics and context budgeting in MCP-capable agents. Lifecycle hooks register directly with supported CLIs or use a bridge. The board and background command runner are available through the local CLI. The same run ID and a lightweight local resource snapshot are available through MCP. Clients with native events can wake their coordinator when the wait completes.
 
 | Client | Setup | Edit checks | Prompt hints | Coverage |
 |---|---|---|---|---|

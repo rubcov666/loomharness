@@ -9,6 +9,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PYTHON_CHECKS = (
     "verify_ssh_windows.py",
+    "verify_resources.py",
     "verify_context.py",
     "verify_history.py",
     "verify_views.py",

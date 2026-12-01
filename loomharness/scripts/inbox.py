@@ -11,7 +11,7 @@ import sqlite3
 import time
 
 
-def actions(db, project, plan, initiative):
+def actions(db, project, plan, initiative, pressure=None):
     ready = plan(db, project, True, with_offers=True)
     organized = ready.get("organization", False)
     cards = list(db.execute("""SELECT t.id,role,state,thread FROM tasks t
@@ -32,9 +32,13 @@ def actions(db, project, plan, initiative):
         for job in services:
             job["thread"] = threads.get("service/" + job["kind"])
     review = ready["review_ready"] if organized else [c["id"] for c in cards if c["state"] == "review"]
-    return {"paused": bool(project["paused"]), "slots": project["slots"], "counts": dict(counts),
-            "workers": workers, "dispatch": ready["dispatch"], "review_ready": review, "service_jobs": services,
-            "milestone": milestone, "owner_decision": decision}
+    state = {"paused": bool(project["paused"]), "slots": project["slots"], "counts": dict(counts),
+             "workers": workers, "dispatch": ready["dispatch"], "review_ready": review, "service_jobs": services,
+             "milestone": milestone, "owner_decision": decision}
+    if pressure and (pressure["level"] == "critical" or (pressure["level"] == "elevated" and (workers or services))):
+        if state["dispatch"] or state["review_ready"]:
+            state.update(dispatch=[], review_ready=[], resources=pressure)
+    return state
 
 
 def fingerprint(value):
@@ -55,6 +59,9 @@ def coordinator_next(state, revisions, prep):
         return {"action": "review_test", "tests": tests}
     if state["dispatch"]:
         return {"action": "dispatch", "cards": state["dispatch"]}
+    if state.get("resources"):
+        return ({"action": "prepare", "step": prep} if prep
+                else {"action": "wait_resources", **state["resources"]})
     if state["workers"] or state["service_jobs"]:
         if prep:
             return {"action": "prepare", "step": prep}
@@ -108,7 +115,7 @@ def chat_wait(db, scope, organized, settled, now, services=()):
     return {"targets": targets, "recheck_at": min(deadlines, default=None)}
 
 
-def observe(path, root, args, actor, plan, initiative, flow, show_card):
+def observe(path, root, args, actor, plan, initiative, flow, show_card, resource_policy):
     if not math.isfinite(args.wait) or args.wait < 0:
         raise ValueError("use a finite, nonnegative wait")
     if args.roster and args.watch:
@@ -130,8 +137,9 @@ def observe(path, root, args, actor, plan, initiative, flow, show_card):
         if observed <= received < observed + 30:
             settled[assignment] = observed
     deadline = time.monotonic() + args.wait
-    previous = None
+    previous = pressure = None
     recheck_at = None
+    recheck_resources = 0
     baseline = None
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
@@ -139,8 +147,11 @@ def observe(path, root, args, actor, plan, initiative, flow, show_card):
             version = db.execute("PRAGMA data_version").fetchone()[0]
             stopped = (root / "AGENT_STOP").exists()
             now = time.time()
-            if previous != (version, stopped) or (recheck_at is not None and now >= recheck_at):
-                previous = (version, stopped)
+            if not stopped and (args.next or args.watch) and time.monotonic() >= recheck_resources:
+                pressure = resource_policy(root)
+                recheck_resources = time.monotonic() + 10
+            if previous != (version, stopped, pressure) or (recheck_at is not None and now >= recheck_at):
+                previous = (version, stopped, pressure)
                 with db:
                     db.execute("BEGIN")
                     exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='project'").fetchone()
@@ -162,7 +173,7 @@ def observe(path, root, args, actor, plan, initiative, flow, show_card):
                         elif halted:
                             state = {"action": "stop" if stopped else "paused"}
                         else:
-                            board = actions(db, p, plan, initiative)
+                            board = actions(db, p, plan, initiative, pressure)
                             revisions = flow["review_candidates"](db, p) if organized and board["review_ready"] else None
                             state = coordinator_next(board, revisions, args.prep)
                             recheck_at = min((j["test"]["due"] for j in board["service_jobs"]
@@ -172,7 +183,7 @@ def observe(path, root, args, actor, plan, initiative, flow, show_card):
                             raise ValueError("no domain roster; use inbox for this board")
                         state = {"roster": flow["roster"](db)}
                     else:
-                        state = actions(db, p, plan, initiative)
+                        state = actions(db, p, plan, initiative, pressure)
                         if stopped or p["paused"]:
                             state.update(dispatch=[], review_ready=[])
                             for job in state["service_jobs"]:

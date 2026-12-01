@@ -244,7 +244,7 @@ def next_coordinator_action(db, project, state, prep):
     survey = team["initiative"]["pulse"](db, project, plan)
     dispatch = []
     reviews = []
-    if state["slots"]["active"] < DEFAULT_SLOTS:
+    if state["slots"]["active"] < state["slots"]["default"]:
         busy = active_roles(db)
         scans = team["initiative"]["scan_ids"](db)
         for card in plan["tasks"]:
@@ -260,10 +260,15 @@ def next_coordinator_action(db, project, state, prep):
         "dispatch": dispatch,
         "workers": state["workers"],
     }
-    return hk.load("inbox")["coordinator_next"](next_state, reviews, prep)
+    action = hk.load("inbox")["coordinator_next"](next_state, reviews, prep)
+    if (action["action"] in {"wait", "reconcile"} and "resources" in state
+            and state["slots"]["default"] < DEFAULT_SLOTS and (plan["tasks"] or state["reviews"])):
+        return ({"action": "prepare", "step": prep} if prep
+                else {"action": "wait_resources", **state["resources"]})
+    return action
 
 
-def status_snapshot(db, project, ids, stopped, prep=None):
+def status_snapshot(db, project, ids, stopped, prep=None, pressure=None):
     db.execute("BEGIN")
     with db:
         p = db.execute("SELECT * FROM project WHERE id=1").fetchone()
@@ -286,7 +291,12 @@ def status_snapshot(db, project, ids, stopped, prep=None):
             markers = ",".join("?" for _ in ids)
             state["cards"] = [dict(r) for r in db.execute(f"""SELECT t.id,t.state,t.role,{available} AS revision
                 FROM tasks t {join} WHERE t.id IN ({markers}) ORDER BY t.id""", ids)]
-        state["slots"] = {"active": len(workers) + len(state.get("jobs", [])), "default": DEFAULT_SLOTS, "maximum": MAX_SLOTS}
+        default_slots, max_slots = DEFAULT_SLOTS, MAX_SLOTS
+        if pressure and pressure["level"] in {"elevated", "critical"}:
+            limit = hk.load("resources")["limit"]
+            default_slots, max_slots = limit(pressure, default_slots), limit(pressure, max_slots)
+            state["resources"] = pressure
+        state["slots"] = {"active": len(workers) + len(state.get("jobs", [])), "default": default_slots, "maximum": max_slots}
         state["coordinatorRole"] = COORDINATOR_ROLE
         state["next"] = next_coordinator_action(db, p, state, prep)
     cursor = hashlib.sha256(json.dumps([str(project), state], sort_keys=True).encode()).hexdigest()
@@ -299,15 +309,19 @@ def read_status(root, args):
     path = team["board_path"](root)
     require(path.is_file(), "no team board for this project")
     deadline = time.monotonic() + args.wait
-    previous = None
+    previous = pressure = None
+    recheck_resources = 0
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         while True:
             stopped = (root / "AGENT_STOP").exists()
-            version = (db.execute("PRAGMA data_version").fetchone()[0], stopped)
+            if not stopped and time.monotonic() >= recheck_resources:
+                pressure = team["resource_policy"](root)
+                recheck_resources = time.monotonic() + 10
+            version = (db.execute("PRAGMA data_version").fetchone()[0], stopped, pressure)
             if version != previous:
                 previous = version
-                snapshot = status_snapshot(db, root, args.ids, stopped, args.prep)
+                snapshot = status_snapshot(db, root, args.ids, stopped, args.prep, pressure)
                 if snapshot["cursor"] != args.after:
                     return snapshot
             remaining = deadline - time.monotonic()
@@ -376,6 +390,11 @@ def operate(db, root, args, actor):
     if cmd in {"review-next", "dispatch", "review", "delivery"}:
         require(lead and not project["paused"], "active coordinator required")
         active_count, active_ids = active_slots(db)
+        pressure = getattr(args, "resource_policy", None)
+        if pressure and pressure["level"] in {"elevated", "critical"}:
+            limit = hk.load("resources")["limit"]
+            if active_count >= limit(pressure, MAX_SLOTS):
+                return team["resource_defer"](pressure)
         reason = getattr(args, "third_slot", None)
         if active_count >= MAX_SLOTS or (active_count >= DEFAULT_SLOTS and not reason):
             if review_next:

@@ -215,9 +215,9 @@ def check_mcp_and_hooks(folder):
     assert replies[1]["protocolVersion"] == "2025-06-18" and replies[2] == {}
     assert replies[3]["protocolVersion"] == "2025-11-25" and replies[4]["isError"]
     tools = replies[5]["tools"]
-    assert len(tools) == 7 and {tool["name"] for tool in tools} == {
+    assert len(tools) == 8 and {tool["name"] for tool in tools} == {
         "harness_context_budget", "harness_view", "harness_find", "harness_code_map", "harness_metrics",
-        "harness_records", "harness_run_watch"}
+        "harness_records", "harness_run_watch", "harness_resource_status"}
     expected_annotations = {
         "readOnlyHint": True,
         "destructiveHint": False,

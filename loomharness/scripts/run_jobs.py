@@ -1,6 +1,6 @@
 """Start and observe local commands without asking a model to poll a process."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing
 import hashlib
 import json
@@ -156,12 +156,15 @@ def worker(project, key):
     change(database, key, "running", **result, finished=now, updated=now)
 
 
-def start(project, argv, *, key=None, revision=None, timeout=None):
+def start(project, argv, *, key=None, revision=None, timeout=None, guard=None):
     project = Path(project).resolve(strict=True)
     argv = command(argv)
     key = uuid4().hex[:16] if key is None else run_id(key)
     timeout = None if timeout is None else seconds(timeout)
-    signature = hashlib.sha256(json.dumps([argv, revision, timeout]).encode("utf-8")).hexdigest()
+    request = [argv, revision, timeout]
+    if guard is not None:
+        request.append({"resources": [guard[0], str(guard[1]) if guard[1] else None]})
+    signature = hashlib.sha256(json.dumps(request).encode("utf-8")).hexdigest()
     database = db_path(project)
     database.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     now = time.time()
@@ -170,9 +173,34 @@ def start(project, argv, *, key=None, revision=None, timeout=None):
         inserted = db.execute("""INSERT OR IGNORE INTO jobs(id,signature,revision,state,created,updated)
             VALUES(?,?,?,'starting',?,?)""", (key, signature, revision, now, now)).rowcount
         if not inserted:
-            previous = db.execute("SELECT signature FROM jobs WHERE id=?", (key,)).fetchone()
+            previous = db.execute("SELECT signature,state FROM jobs WHERE id=?", (key,)).fetchone()
             if previous[0] != signature:
-                raise ValueError("This run ID already identifies a different command, revision or timeout.")
+                raise ValueError("This run ID already identifies a different command, revision, timeout or resource scope.")
+            if previous["state"] == "deferred":
+                inserted = db.execute("""UPDATE jobs SET state='starting',created=?,updated=?,finished=NULL,
+                    exit_code=NULL,error=NULL WHERE id=? AND state='deferred'""", (now, now, key)).rowcount
+    if inserted and guard is not None:
+        import resources
+
+        try:
+            pressure = resources.policy(project, windows_host=guard[0], ssh_config=guard[1])
+            permitted = resources.limit(pressure, 2)
+        except (ValueError, OSError) as exc:
+            ended = time.time()
+            change(database, key, "starting", state="launch_failed", exit_code=1, error=str(exc),
+                   finished=ended, updated=ended)
+            return watch(project, key)
+        competing = False
+        if permitted == 1:
+            with closing(writer(database)) as db:
+                competing = db.execute("""SELECT 1 FROM jobs WHERE id<>? AND updated>=? AND
+                    (state='running' OR (state='starting' AND (created<? OR (created=? AND id<?)))) LIMIT 1""",
+                    (key, time.time() - STALE_AFTER, now, now, key)).fetchone() is not None
+        if permitted == 0 or competing:
+            ended = time.time()
+            change(database, key, "starting", state="deferred", exit_code=75,
+                   error="; ".join([pressure["level"], *pressure["reasons"]]), finished=ended, updated=ended)
+            return watch(project, key)
     if inserted:
         options = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
                    if os.name == "nt" else {"start_new_session": True})
@@ -190,7 +218,7 @@ def start(project, argv, *, key=None, revision=None, timeout=None):
     return watch(project, key)
 
 
-def batch(project, manifest, jobs):
+def batch(project, manifest, jobs, *, guard=None):
     project = Path(project).resolve(strict=True)
     with Path(manifest).open(encoding="utf-8-sig") as stream:
         entries = json.load(stream)
@@ -223,20 +251,48 @@ def batch(project, manifest, jobs):
                 result["output_truncated"] = True
         return dict(result, name=entry["name"], log=str(log), elapsed_seconds=round(time.monotonic() - started, 2))
 
-    if jobs == 1:
+    if guard is None:
         return list(map(check, entries))
+    import resources
+
+    # Submit only work that fits the current capacity. Already running checks keep their logs.
+    results = [None] * len(entries)
+    following = 0
+    active = {}
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(check, entries))
+        while following < len(entries) or active:
+            if following < len(entries):
+                pressure = resources.policy(project, windows_host=guard[0], ssh_config=guard[1])
+                permitted = resources.limit(pressure, jobs)
+                while following < len(entries) and len(active) < permitted:
+                    active[pool.submit(check, entries[following])] = following
+                    following += 1
+                if not active and not permitted:
+                    for index in range(following, len(entries)):
+                        results[index] = {"name": entries[index]["name"], "state": "deferred",
+                                          "exit_code": 75, "resources": pressure}
+                    break
+            if active:
+                done, _ = wait(active, return_when=FIRST_COMPLETED)
+                for future in done:
+                    results[active.pop(future)] = future.result()
+    return results
 
 
 def run(project, args):
+    guard = None
+    if args.action in {"start", "batch"}:
+        if args.ssh_config and not args.windows_host:
+            raise ValueError("--ssh-config requires --windows-host")
+        if args.heavy or args.windows_host is not None or (args.action == "batch" and args.jobs > 1):
+            guard = (args.windows_host, args.ssh_config)
     if args.action == "start":
         if args.argv[:1] != ["--"]:
             raise ValueError("Pass a program and its arguments after --.")
-        result = start(project, args.argv[1:], key=args.run_id, revision=args.revision, timeout=args.timeout)
-        code = 1 if result["state"] == "launch_failed" else 0
+        result = start(project, args.argv[1:], key=args.run_id, revision=args.revision, timeout=args.timeout, guard=guard)
+        code = {"launch_failed": 1, "deferred": 75}.get(result["state"], 0)
     elif args.action == "batch":
-        result = batch(project, args.manifest, args.jobs)
+        result = batch(project, args.manifest, args.jobs, guard=guard)
         code = next((item["exit_code"] for item in result if item["exit_code"]), 0)
     else:
         wait = args.seconds if args.action == "wait" else None

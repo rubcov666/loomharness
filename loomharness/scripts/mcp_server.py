@@ -20,6 +20,7 @@ import history
 import hk
 import metrics
 import records
+import resources
 import run_jobs
 import view
 
@@ -126,6 +127,16 @@ TOOLS = [
         },
     },
     {
+        "name": "harness_resource_status",
+        "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
+        "description": "Read a shared local CPU, memory, disk and pressure snapshot before heavy work.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {"project": {"type": "string", "description": "Project folder for disk space."}},
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "harness_run_watch",
         "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
         "description": "Read a local background run or wait for its result. Start the run through the local shell.",
@@ -208,6 +219,11 @@ def call_tool(name, arguments):
         data = metrics.read_series(resolve_path(args["path"], args.get("root"))) if "path" in args else args["data"]
         result = metrics.summarize(data, args.get("threshold", 0), summary=args.get("summary", False))
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    elif name == "harness_resource_status":
+        project = Path(args.get("project") or os.getcwd()).resolve(strict=True)
+        if not project.is_dir():
+            raise ValueError("Project must be a directory.")
+        text = json.dumps(resources.assess(project), separators=(",", ":"))
     elif name == "harness_run_watch":
         wait = args.get("wait_seconds")
         if wait is not None and run_jobs.seconds(wait) > 30:

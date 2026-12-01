@@ -504,6 +504,9 @@ def main():
     begin.add_argument("--id", dest="run_id")
     begin.add_argument("--revision", help="artifact or source revision under test")
     begin.add_argument("--timeout", type=float, help="maximum command runtime in seconds")
+    begin.add_argument("--heavy", action="store_true", help="check resource pressure before starting")
+    begin.add_argument("--windows-host", help="explicit Windows OpenSSH alias for the read-only probe")
+    begin.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     begin.add_argument("argv", nargs=argparse.REMAINDER)
     sub.add_parser("status", help="read one background run").add_argument("run_id")
     wait = sub.add_parser("wait", help="wait for a run to finish, fail or reach a deadline")
@@ -511,9 +514,22 @@ def main():
     wait.add_argument("--seconds", type=float, default=60, help="maximum observation time")
     checks = sub.add_parser("batch", help="run a manifest and report one result per check")
     checks.add_argument("manifest", type=Path)
+    checks.add_argument("--heavy", action="store_true", help="check resource pressure before starting")
+    checks.add_argument("--windows-host", help="explicit Windows OpenSSH alias for the read-only probe")
+    checks.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     checks.add_argument("--jobs", type=int, default=1, help="parallel checks with independent resources")
+    resources_parser = sub.add_parser("resources", help="read a compact host resource snapshot")
+    resources_parser.add_argument("--windows-host", help="explicit Windows OpenSSH alias for the read-only probe")
+    resources_parser.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     args = parser.parse_args()
     cwd = Path.cwd().resolve()
+    if args.action == "resources":
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import resources
+
+        report = resources.assess(cwd, windows_host=args.windows_host, ssh_config=args.ssh_config)
+        print(json.dumps(report, separators=(",", ":")))
+        return 0
     if args.action in ("start", "status", "wait", "batch"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import sqlite3

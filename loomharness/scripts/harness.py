@@ -215,6 +215,8 @@ def session_hint(db, root, session, *, only_if_new=False, board=None):
     if fallback := read_review_fallback():
         delegation += f"If current settings cannot be resolved or inherited, the configured read-only fallback is {fallback}. "
     return (workflow_prefix(version) + " " + REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT + delegation +
+            "Before a deployment or heavy build or test, use context.py resources and a guarded start --heavy. "
+            "Use the shared snapshot. When work is deferred, keep ready work queued and switch to a quick planned task. "
             "Append the file path to the command below. Use --start/--lines for lines, --find for text, "
             "--fingerprint for SHA-256, --fields for JSON fields.\n"
             + view_command() + "\n")
