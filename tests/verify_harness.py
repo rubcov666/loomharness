@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as fixture:
                        [(chat, "1.5.1", "SessionStart", 0, None)
                         for chat in ("old-shell", "old-stop", "old-team", "old-gemini")])
     shell_hint = note(event("PreToolUse", session="old-shell", tool="Bash"))
-    assert shell_hint.startswith(f"LoomHarness {version} workflow.") and len(shell_hint) < 1100
+    assert shell_hint.startswith(f"LoomHarness {version} workflow.") and len(shell_hint) < 1500
     assert event("PreToolUse", session="old-shell", tool="Bash") is None
     assert event("UserPromptSubmit", session="old-shell", prompt="Continue") is None
     stopped = event("Stop", session="old-stop")
@@ -175,6 +175,55 @@ with tempfile.TemporaryDirectory() as fixture:
     resolved = json.loads(run("decision", "resolve", hold["id"], "B", "--authority", "test owner response"))
     assert resolved["selection"] == "B"
     assert event("PreToolUse", session="live-edit", target=scoped + "/Pricing.java") is None
+
+    feedback_chat, active_turn = "steering-test", "work-in-progress"
+    initial = "Проверь всё в примере с аукционом"
+    extra = "Покажи характеристики экипировки и проверь повтор после частичной оплаты."
+    assert "For this broad audit" in note(event("UserPromptSubmit", session=feedback_chat, turn_id=active_turn,
+                                               prompt=initial))
+    rollout = root / "steering.jsonl"
+
+    def item(message, chat=feedback_chat, kind="UserMessage"):
+        return json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "thread_id": chat,
+            "turn_id": active_turn, "item": {"type": kind, "content": [{"text": message}]}}}, ensure_ascii=False)
+
+    later = item("Also check the stored receipt.")
+    rollout.write_text("\n".join((item(initial), item(extra), item("Other chat", chat="elsewhere"),
+                                   item("Assistant reply", kind="AgentMessage"), later[:30])), encoding="utf-8")
+    stop = dict(session=feedback_chat, turn_id=active_turn, transcript_path=str(rollout))
+    withheld = event("Stop", **stop)
+    assert withheld["decision"] == "block" and "unchecked user feedback" in withheld["reason"]
+    assert event("Stop", **stop, stop_hook_active=True) is None
+    tracking = ("notes", "--session", feedback_chat, "--transcript", str(rollout))
+    page = json.loads(run(*tracking, "list"))
+    assert [row["text"] for row in page["notes"]] == [initial, extra]
+    audit_id, extra_id = [row["id"] for row in page["notes"]]
+    assert json.loads(run(*tracking, "check", ok=False))["pending_count"] == 2
+    reviews = [{"id": audit_id, "items": [{"request": "Inspect auction paths", "status": "verified",
+                                          "evidence": "Auction receipt"}],
+                "audit": {"normal": {"status": "verified", "evidence": "ordinary purchase"}}},
+               {"id": extra_id, "items": [{"request": "Show equipment stats", "status": "open",
+                                          "evidence": "staging only"},
+                                         {"request": "Retry partial payment", "status": "verified",
+                                          "evidence": "paid receipt after cancellation"}]}]
+    summary = json.loads(run(*tracking, "review", "-", raw=json.dumps(reviews)))
+    assert summary["open"] == [extra_id] and summary["missing_audit"][str(audit_id)] == [
+        "boundary", "alternatives", "recovery"]
+    assert json.loads(run(*tracking, "check", ok=False))["state"] == "needs_review"
+    reviews[0]["audit"].update(boundary={"status": "verified", "evidence": "budget at cutoff"},
+                               alternatives={"status": "na", "evidence": "only one entry route in scope"},
+                               recovery={"status": "verified", "evidence": "partial purchase and retry"})
+    assert json.loads(run(*tracking, "review", "-", raw=json.dumps(reviews)))["state"] == "open"
+    assert json.loads(run(*tracking, "check", str(audit_id)))["state"] == "ready"
+    assert event("Stop", **stop) is None
+    with rollout.open("a", encoding="utf-8") as output:
+        output.write(later[30:] + "\n")
+    assert [row["text"] for row in json.loads(run(*tracking, "list"))["notes"]] == ["Also check the stored receipt."]
+    assert json.loads(run(*tracking, "check", ok=False))["total"] == 3
+    portable = ("notes", "--session", "portable-test")
+    note_args = ("add", "Add a manual follow-up", "--source", "owner-1")
+    assert json.loads(run(*portable, *note_args))["total"] == 1
+    assert json.loads(run(*portable, *note_args))["total"] == 1
     checkpoint = root / ".loomharness" / "checkpoint.json"
     checkpoint.parent.mkdir(exist_ok=True)
     checkpoint.write_text("{}", encoding="utf-8")

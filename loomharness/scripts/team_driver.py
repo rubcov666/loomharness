@@ -102,7 +102,7 @@ def parse_usage(cli, stdout):
     return None
 
 
-def card_prompt(card, project, brief_deps, reply_language=None):
+def card_prompt(card, project, brief_deps, reply_language=None, *, analysis=False):
     parts = [
         f"Project: {project}", f"Goal: {card['goal']}",
         f"Card {card['id']} ({card['role']}): {card['title']}",
@@ -110,7 +110,13 @@ def card_prompt(card, project, brief_deps, reply_language=None):
     ]
     if brief_deps:
         parts.append("Accepted dependencies: " + ", ".join(f"#{d['id']}" for d in brief_deps))
-    parts.append("Work in the project within the write scope. Summarize changes, checks, and remaining risks.")
+    if analysis:
+        parts.append("Read sources and write only the assigned report. Send decisions to the coordinator.")
+    else:
+        parts.append("Work in the project within the write scope. Summarize changes, checks, and remaining risks.")
+    professions = hk.load("professions")
+    role = professions["worker"](Path(project), card["role"], analysis=analysis)
+    parts.append(f"{role}: {professions['guidance'](Path(project), role)}")
     parts.append(hk.load("harness")["WORKER_DECISIONS"])
     parts.append(f"User-facing output language: {reply_language}." if reply_language else
                  "Use the user's requested language for the reply, otherwise the language of the task.")
@@ -132,9 +138,10 @@ def run_card(a):
         deps = [dict(r) for r in db.execute(
             "SELECT d.id, d.state FROM deps JOIN tasks d ON d.id = deps.needs WHERE deps.task=?",
             (a.task,))]
+        analysis = a.task in hk.load("initiative")["scan_ids"](db)
     card = {"id": task["id"], "role": task["role"], "title": task["title"], "scope": task["scope"],
             "criterion": task["criterion"], "hours": task["hours"], "goal": project["goal"]}
-    prompt = card_prompt(card, root, deps, a.reply_language)
+    prompt = card_prompt(card, root, deps, a.reply_language, analysis=analysis)
 
     log_dir = root / ".loomharness" / "runs"
     log_dir.mkdir(parents=True, exist_ok=True)

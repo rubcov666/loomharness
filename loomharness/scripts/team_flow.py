@@ -353,6 +353,9 @@ def assign(db, p, root, a):
                        [(jid, card["id"], card["revision"]) for card in cards])
     owner = db.execute("SELECT thread FROM chats WHERE slot=?", (STAGES[kind],)).fetchone()
     brief.update(project=str(root), job=jid, ticket=ticket, kind=kind)
+    if not getattr(a, "native", False):
+        professions = hk.load("professions")
+        professions["attach"](db, root, professions["SERVICE"][kind], brief, owner[0] if owner else None)
     if ref:
         brief["revision"] = ref
     strong = kind == "review" or (action == "publish" and effects != "handoff")

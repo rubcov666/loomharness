@@ -114,6 +114,7 @@ with tempfile.TemporaryDirectory() as folder:
     text = Path(report["log"]).read_text(encoding="utf8")
     assert "Fix import" in text and "PROMPT_WAS:" in text and "tests pass" in text
     assert "User-facing output language: ru." in text
+    assert "Reproduce through the normal entry point." in text
     assert "options and a recommendation before dependent edits" in text
     assert (root / ".loomharness" / "runs").is_dir()
 

@@ -14,9 +14,6 @@ import time
 
 DEFAULT_SLOTS = 2
 MAX_SLOTS = 3
-WORK_ROLES = ("developer", "tester", "analyst", "designer")
-COORDINATOR_ROLE = "product_manager"
-SERVICE_ROLES = {"review": "reviewer", "delivery": "release"}
 try:
     import hk
 except ImportError:  # python -I excludes the script directory from sys.path
@@ -26,6 +23,10 @@ except ImportError:  # python -I excludes the script directory from sys.path
 
 team = hk.load("team")
 flow = team["flow"]
+professions = team["professions"]
+WORK_ROLES = professions["WORKERS"]
+COORDINATOR_ROLE = professions["COORDINATOR"]
+SERVICE_ROLES = professions["SERVICE"]
 original_operate = team["operate"]
 service_actions = {"job-bind", "job-claim", "verdict", "verdicts", "delivered", "job"}
 
@@ -111,12 +112,6 @@ def stored_task_role(db, task):
     return None
 
 
-def task_role(area, *, analysis=False):
-    if area in WORK_ROLES:
-        return area
-    return "analyst" if analysis else "developer"
-
-
 def save_task_role(db, task, role):
     db.execute("""CREATE TABLE IF NOT EXISTS native_task_roles (
         task INTEGER PRIMARY KEY REFERENCES tasks(id), role TEXT NOT NULL)""")
@@ -140,13 +135,13 @@ def select_agent(db, role, model, thinking, args):
     return None
 
 
-def route_assignment(db, kind, assignment, args):
+def route_assignment(db, root, kind, assignment, args):
     brief = assignment["brief"]
     ticket = brief["ticket"]
     if kind == "dispatch":
         saved = stored_task_role(db, brief["id"])
         require(not saved or args.agent_role in (None, saved), "edit the open card before changing its agent role")
-        role = saved or args.agent_role or task_role(brief["role"], analysis=brief.get("analysis_only", False))
+        role = saved or args.agent_role or professions["worker"](root, brief["role"], analysis=brief.get("analysis_only", False))
     else:
         role = SERVICE_ROLES[kind]
     model, thinking = assignment["model"], assignment["thinking"]
@@ -164,6 +159,7 @@ def route_assignment(db, kind, assignment, args):
         ensure_native_services(db)
         db.execute("INSERT INTO native_services(job,actor) VALUES (?,?)", (brief["job"], reuse))
     brief["agent_role"] = role
+    professions["attach"](db, root, role, brief, f"/root/{role}", fresh=not reuse or getattr(args, "full_brief", False))
     record_route(db, ticket, f"role/{role}", model, thinking, reuse)
     if reuse:
         if kind == "dispatch" and not args.full_brief and not args.brief:
@@ -237,7 +233,7 @@ def review_batch(db, project):
     return [{"id": r["id"], "revision": r["revision"], "role": r["role"]} for r in batch]
 
 
-def next_coordinator_action(db, project, state, prep):
+def next_coordinator_action(db, root, project, state, prep):
     if state["stopped"] or state["paused"]:
         return {"action": "stop" if state["stopped"] else "paused"}
     plan = team["plan"](db, project, True, with_offers=True)
@@ -248,7 +244,8 @@ def next_coordinator_action(db, project, state, prep):
         busy = active_roles(db)
         scans = team["initiative"]["scan_ids"](db)
         for card in plan["tasks"]:
-            role = stored_task_role(db, card["id"]) or task_role(card["role"], analysis=card["id"] in scans)
+            role = stored_task_role(db, card["id"]) or professions["worker"](root, card["role"],
+                                                                             analysis=card["id"] in scans)
             if role not in busy:
                 dispatch.append({"id": card["id"], "agent_role": role})
                 break
@@ -298,7 +295,7 @@ def status_snapshot(db, project, ids, stopped, prep=None, pressure=None):
             state["resources"] = pressure
         state["slots"] = {"active": len(workers) + len(state.get("jobs", [])), "default": default_slots, "maximum": max_slots}
         state["coordinatorRole"] = COORDINATOR_ROLE
-        state["next"] = next_coordinator_action(db, p, state, prep)
+        state["next"] = next_coordinator_action(db, project, p, state, prep)
     cursor = hashlib.sha256(json.dumps([str(project), state], sort_keys=True).encode()).hexdigest()
     return dict(changed=True, cursor=cursor, **state)
 
@@ -419,7 +416,7 @@ def operate(db, root, args, actor):
         assignment = original_operate(db, root, args, actor)
         if cmd == "dispatch":
             args.full_brief = full_requested
-        assignment = route_assignment(db, cmd, assignment, args)
+        assignment = route_assignment(db, root, cmd, assignment, args)
         if extra:
             record_extra_slot(db, cmd, assignment, extra)
         return assignment
@@ -469,7 +466,8 @@ def operate(db, root, args, actor):
 
 
 def worker_role(value):
-    if value not in WORK_ROLES:
+    value = professions["canonical"](value)
+    if not professions["SLUG"].fullmatch(value) or (value in professions["BUILTIN"] and value not in WORK_ROLES):
         supported = ", ".join(WORK_ROLES)
         raise argparse.ArgumentTypeError(f"choose a work role from {supported}. The coordinator is the product manager.")
     return value
@@ -507,6 +505,8 @@ def main(argv=None):
     require(args.cmd not in {"serve", "rpc"}, "use the local adapter directly for native assignments")
     require(not args.agent_role or args.cmd in {"add", "edit", "dispatch"},
             "use --agent-role on add, edit or first dispatch")
+    if args.agent_role:
+        require(professions["guidance"](root, args.agent_role), professions["missing"](args.agent_role))
     require(not (args.reuse or args.available) or args.cmd in {"dispatch", "review", "review-next", "delivery"},
             "use agent routing options only when reserving a new assignment")
     if args.available and "none" in args.available:

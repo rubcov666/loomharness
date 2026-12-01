@@ -48,12 +48,22 @@ def main():
             return revision
 
         assert call("intake")["next"]["command"] == "team.py native init --goal GOAL --cards -"
+        assert "guidance" in call("profession", "tester")
+        assert call("profession", "QA")["role"] == "tester"
+        assert "research maintained public sources" in call("profession", "localization")["proposal"]
+        added_role = project / ".loomharness/professions.json"
+        added_role.parent.mkdir()
+        added_role.write_text(json.dumps({"localization": "Compare the translated text against source meaning and layout."}),
+                              encoding="utf-8")
+        assert "source meaning" in call("profession", "localization")["guidance"]
         profile = Path(env["CODEX_HOME"])
         profile.mkdir()
         with closing(sqlite3.connect(profile / "state_1.sqlite")) as db, db:
             db.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT)")
             db.execute("INSERT INTO threads VALUES ('lead','example-current','high')")
         call("init", "--goal", "Make the documentation usable", "--slots", 3)
+        assert call("intake")["profession"]["role"] == "product_manager"
+        assert "profession" not in call("intake")
         call("organize", "-", "--slots", 3, "--git", "none", stdin=json.dumps({
             "navigation": "Own navigation", "style": "Own visual style", "docs": "Own documentation",
         }))
@@ -65,11 +75,12 @@ def main():
         assert start["coordinatorRole"] == "product_manager"
         assert start["next"] == {"action": "dispatch", "cards": [{"id": first, "agent_role": "designer"}]}
         call("dispatch", first, "--agent-role", "product_manager", error="coordinator is the product manager")
-        call("dispatch", first, "--agent-role", "navigation_feature", error="choose a work role")
+        call("dispatch", first, "--agent-role", "navigation_feature", error="Offer the user to research")
         call("dispatch", first, "--agent-role", "analyst", error="edit the open card")
         route = call("dispatch", first, "--available", "none")
         assert route["taskName"] == "designer" and route["operation"] == "spawn_agent"
         assert route["model"] == "example-current" and route["thinking"] == "high"
+        assert route["brief"]["profession"]["role"] == "designer"
         assert "options and a recommendation before dependent edits" in route["brief"]["on_blocker"]
         designer = "/root/designer"
         ticket = route["brief"]["ticket"]
@@ -82,6 +93,7 @@ def main():
         }
         test = call("dispatch", testing, "--available", "none")
         assert test["taskName"] == "tester"
+        assert "recovery after partial effects" in test["brief"]["profession"]["guidance"]
         assert call("status", "--prep", prep)["next"] == {"action": "prepare", "step": prep}
         assert call("status")["next"]["action"] == "wait"
         call("dispatch", second, "--agent-role", "designer", "--available", "none",
@@ -90,6 +102,7 @@ def main():
         first_revision = submit(first, ticket, designer)
         continued = call("dispatch", second, "--available", designer)
         assert continued["operation"] == "send_input" and continued["threadId"] == designer
+        assert "profession" not in continued["brief"]
         new_ticket = continued["brief"]["ticket"]
         assert ticket != new_ticket
         call("claim", second, ticket, actor=designer, error="invalid assignment")
@@ -100,6 +113,7 @@ def main():
 
         job = opened["brief"]
         assert opened["taskName"] == "reviewer" and job["revision"] == first_revision
+        assert job["profession"]["role"] == "reviewer"
         call("job-bind", job["job"], job["ticket"], designer, error="independent")
         reviewer = "/root/reviewer"
         status = call("status", first, second)
@@ -167,6 +181,10 @@ def main():
         assert verdict["state"] == "mixed"
         assert call("show", related[0], "--brief")["state"] == "accepted"
         assert call("show", related[1], "--brief")["state"] == "open"
+        custom = card("docs", "localization")
+        specialist = call("dispatch", custom, "--available", "none")
+        assert specialist["taskName"] == "localization"
+        assert specialist["brief"]["profession"]["guidance"] == "Compare the translated text against source meaning and layout."
         print("PASS: named roles, scoped slots, repeat assignments, event status, shared-revision batching and separate verdicts")
 
 

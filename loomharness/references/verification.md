@@ -31,3 +31,19 @@ Use `python3` on macOS or Linux. Repeat `--jar` for each JAR. On success stdout 
 The helper hashes sources, JARs and compiler components and verifies the cached class list and contents. Javac diagnostics go to stderr. Warnings cause recompilation on the next call. Successful compilation confirms the classes exist. Run the test against that directory and check the claimed user result. Unused cache directories can be removed.
 
 For an existing build script, pass `--path-file` pointing to a fresh file for this run. After exit 0, read the UTF-8 path and use it in the classpath. Exit 65 indicates a compiler error. Fall back to the original compiler command for unavailable caches or unsupported inputs. This mode also checks JARs for embedded sources and annotation processors that need the project's usual javac settings.
+
+## Feedback and audit coverage
+
+Enabled prompt hooks record the user's text locally. Codex can recover messages added mid-turn from its local rollout at the next note check or supported stop event. It reads only the new bytes after the first pass. For clients without a prompt callback, use `harness.py notes add - --source MESSAGE_ID` and supply the actual user text on stdin. Set `LOOMHARNESS_SESSION_ID` or pass `notes --session ID` if the host does not supply a chat ID.
+
+Use `harness.py notes list` for newly recorded notes, `notes show ID` for the full text or saved review, and `notes list --all --after ID` for history. Read a full note if its preview omits a detail. Keep closed notes out of routine prompts. List each distinct requirement, even when the user sent several in one message. Use `notes review FILE` or `notes review -` to save a batch. For a conversation-only message with no new requirement, record a `dismissed` reason.
+
+```json
+[{"id":7,"items":[
+  {"request":"Show equipment stats before payment","status":"open","evidence":"Verified on staging only"},
+  {"request":"Confirm the auction buys the exact lot","status":"verified","evidence":"Running revision and lot receipt"}]}]
+```
+
+In a broad audit, add `audit` to the review with `normal`, `boundary`, `alternatives` and `recovery` keys. Give each a status and evidence. Use `verified` for checked behavior, `open` for an evidence gap, and `na` with a reason where an edge cannot occur. Check empty or partial state, acceptance thresholds, alternate actors and routes, retries after partial effects, and races when relevant. One successful normal case leaves the other audit areas unresolved.
+
+Run `notes check ID [ID ...]` before closing a task, or omit IDs when closing the full scope. A check with pending, open or deferred notes exits nonzero. Report those gaps explicitly and keep their records for the next turn. Checking installed behavior and staged behavior requires evidence for the corresponding environment.

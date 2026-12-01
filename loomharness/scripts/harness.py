@@ -313,6 +313,8 @@ def tool_workflow(cwd, session, source):
             notice = workflow_notice(version)
             scope = workflow_scope(root, session, version, board_settings(root))
             if remember_workflow(root, session, version, source, scope):
+                if source.startswith("team ") and re.fullmatch(r"[a-fA-F0-9-]{36}", session):
+                    feedback_needs_review(root, session, use_index=True)
                 return notice
     except (OSError, sqlite3.Error):
         # A sandboxed read-only tool can still return its normal result.
@@ -377,7 +379,38 @@ def history_notice(db, root, session, client, usage):
     return None
 
 
-def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None):
+def record_feedback(root, session, turn, prompt):
+    try:
+        feedback = hk.load("feedback")
+        with workflow_store(root) as state, state:
+            feedback["schema"](state)
+            return feedback["capture"](state, session, prompt, turn=turn)
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def feedback_needs_review(root, session, *, turn=None, transcript=None, use_index=False):
+    if not session:
+        return False
+    try:
+        feedback = hk.load("feedback")
+        synchronize = bool(transcript or use_index)
+        with workflow_store(root, read_only=not synchronize) as state:
+            if state is None:
+                return False
+            with state:
+                if synchronize:
+                    state.execute("BEGIN IMMEDIATE")
+                    feedback["schema"](state)
+                    feedback["sync_rollout"](state, session, Path(transcript) if transcript else None)
+                elif not state.execute("SELECT 1 FROM sqlite_master WHERE name='owner_feedback'").fetchone():
+                    return False
+                return feedback["stop_needs_review"](state, session, turn)
+    except (OSError, ValueError, sqlite3.Error):
+        return False
+
+
+def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None, turn=""):
     name = "UserPromptSubmit"
     answer = " ".join(prompt.casefold().split()).rstrip(".!")
     # A bare yes/no is eligible only directly after our own question in this chat.
@@ -405,6 +438,9 @@ def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None):
         hint = session_hint(db, root, session, source=name, only_if_new=True) if enabled else None
         db.commit()
         parts = [hint] if hint else []
+        if enabled and record_feedback(root, session, turn, prompt):
+            parts.append("For this broad audit, cover the normal case, boundaries, alternate paths and recovery. "
+                         "Record evidence or explain inapplicability with notes review before notes check.")
         if usage and enabled and not (root / "AGENT_STOP").exists():
             if notice := history_notice(db, root, session, client, usage):
                 parts.append(notice)
@@ -663,7 +699,8 @@ def on_event(db, event):
     session = event.get("session_id", "")
     if name == "UserPromptSubmit" and session:
         return prompt_submitted(db, cwd, session, event.get("prompt", ""),
-                                client=event.get("client"), usage=event.get("context_usage"))
+                                client=event.get("client"), usage=event.get("context_usage"),
+                                turn=event.get("turn_id") or "")
     root, enabled = project_choice(db, cwd)
     if enabled is None:
         if name == "SessionStart":
@@ -687,11 +724,18 @@ def on_event(db, event):
             hint = f"{hint}\n{resume}" if hint else resume
         return context(name, hint) if hint else None
     if name == "Stop" and not event.get("stop_hook_active"):
-        if (event.get("client") in {"codex", "claude", "gemini"} and not (root / "AGENT_STOP").exists()
-                and refresh_needed(root, session)):
-            hint = session_hint(db, root, session, source=name, only_if_new=True, compact=True)
-            if hint:
-                return {"decision": "block", "reason": hint + " Recheck the active task before finishing."}
+        if event.get("client") in {"codex", "claude", "gemini"} and not (root / "AGENT_STOP").exists():
+            hints = []
+            if refresh_needed(root, session):
+                hint = session_hint(db, root, session, source=name, only_if_new=True, compact=True)
+                if hint:
+                    hints.append(hint + " Recheck the active task before finishing.")
+            transcript = event.get("transcript_path") if event.get("client") == "codex" else None
+            if feedback_needs_review(root, session, turn=event.get("turn_id"), transcript=transcript):
+                hints.append("This turn has unchecked user feedback or audit coverage. Read harness.py notes list and "
+                             "reconcile it before claiming completion. Report evidence gaps as open.")
+            if hints:
+                return {"decision": "block", "reason": " ".join(hints)}
         status = selected_git_status(root)
         return {"systemMessage": status} if status.startswith("Git:") else None
     if name != "PreToolUse":
@@ -986,6 +1030,8 @@ def main():
         commands.add_parser(name)
     decision = hk.load("decision")
     decision["arguments"](commands)
+    feedback = hk.load("feedback")
+    feedback["arguments"](commands)
     diagnose = commands.add_parser("doctor", help="inspect project choice, Codex registry and latest observed callback")
     diagnose.add_argument("--codex", help="Codex executable used by the host application")
     diagnose.add_argument("--recorded-only", action="store_true",
@@ -1025,6 +1071,17 @@ def main():
         with workflow_store(root, read_only=reading) as state, (state if state is not None else nullcontext()):
             result = decision["handle"](state, root, args)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        return
+    if args.command == "notes":
+        with read_preferences() as db:
+            root, enabled = project_choice(db, Path.cwd().resolve(), reading_from_subdir=True)
+        if not enabled:
+            raise ValueError("Enable LoomHarness for this project before tracking feedback.")
+        with workflow_store(root) as state, state:
+            result = feedback["run"](state, args)
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        if args.action == "check" and result["state"] != "ready":
+            sys.exit(1)
         return
     if args.command in {"status", "read"}:
         with read_preferences() as db:

@@ -29,6 +29,7 @@ flow = hk.load("team_flow")
 models, queue = flow["models"], flow["queue"]
 model_policy = flow["model_policy"]
 initiative = hk.load("initiative")
+professions = hk.load("professions")
 ON_BLOCKER = (harness_ns["WORKER_DECISIONS"] +
               " Continue available work and report what blocks you and what you checked. The coordinator asks the owner.")
 # Headless card drivers are implemented in team_driver.py. Desktop dispatch
@@ -109,7 +110,8 @@ def build_parser():
     inbox.add_argument("--wait", type=float, default=0, metavar="SECONDS")
     inbox.add_argument("--fields", nargs="+", metavar="KEY",
                        help="only these top-level keys of a changed snapshot")
-    cmds.add_parser("intake", help="inspect project context on first use in a chat; read-only")
+    cmds.add_parser("intake", help="inspect project context and first-use guidance")
+    cmds.add_parser("profession", help="find guidance for a requested profession").add_argument("role", type=nonempty)
     init = cmds.add_parser("init")
     flow["git_options"](init)
     flow["add_commands"](cmds, nonempty)
@@ -365,6 +367,9 @@ def dispatch(db, p, t, a, root):
         result["brief"]["analysis_only"] = True
         result["brief"]["instruction"] = ("Read stable sources and write only your report. Give the coordinator "
             "the user impact, remaining gap, and options. The owner decides on project changes.")
+    if not drv and not getattr(a, "native", False):
+        role = professions["worker"](root, t["role"], analysis=a.id in scans)
+        professions["attach"](db, root, role, result["brief"], owner[0] if owner else None, fresh=a.full_brief)
     if drv:
         binary = DRIVER_BINARY.get(drv, drv)
         require(shutil.which(binary), f"CLI '{binary}' not found on PATH. Install it or restore desktop mode: "
@@ -662,11 +667,24 @@ def run(a, actor, *, stdout=None, stderr=None):
         require(not a.workspace or not (root / "AGENT_STOP").exists(), "AGENT_STOP")
         print(json.dumps(harness_ns["board_storage"](root, a.workspace), ensure_ascii=False), file=stdout)
         return
+    if a.cmd == "profession":
+        role = professions["canonical"](a.role)
+        text = professions["guidance"](root, role)
+        result = {"role": role, "guidance": text} if text else {"role": role, "proposal": professions["missing"](role)}
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")), file=stdout)
+        return
     path = board_path(root)
     if a.cmd == "intake":
         result = intake(root, path, actor, native=getattr(a, "native", False))
         if hint := harness_ns["tool_workflow"](root, actor, "team intake"):
             result["workflow"] = hint
+        if result.get("actor") == "lead":
+            try:
+                with harness_ns["workflow_store"](root) as state, state:
+                    professions["attach"](state, root, professions["COORDINATOR"], result, actor)
+            except (OSError, sqlite3.Error):
+                result["profession"] = {"role": professions["COORDINATOR"],
+                                        "guidance": professions["guidance"](root, professions["COORDINATOR"])}
         print(json.dumps(result, ensure_ascii=False), file=stdout)
         return
     if a.cmd == "model-choice":
