@@ -121,15 +121,40 @@ def scenario(root):
     path.write_bytes(b"accepted text")
     args = ticket(root, "publisher", prep)
     cli(root, "publisher", "delivered", *args, "prepared", "--revision", ref)
-    release = cli(root, "lead", "delivery", a, *req, "--action", "publish", "--authority", "test owner instruction")
+    manifest = root / "promotion.json"
+    plan = {"target": "approved folder", "revision": ref, "staged": ["import-fix", "new-scheduler"],
+            "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": "tested artifact smoke"}},
+            "defer": {}}
+    manifest.write_text(json.dumps(plan), encoding="utf-8")
+    release_args = ("--action", "publish", "--effects", "service", "--authority", "test owner instruction",
+                    "--promotion", manifest.name)
+    assert "new-scheduler" in cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
+    plan["defer"]["new-scheduler"] = "load acceptance check pending"
+    manifest.write_text(json.dumps(plan), encoding="utf-8")
+    release = cli(root, "lead", "delivery", a, *req, *release_args)
     assert release["threadId"] == "publisher" and release["brief"]["git"]["mode"] == "none"
+    assert release["brief"]["promotion"]["defer"] == plan["defer"]
     args = ticket(root, "publisher", release)
     dest = root / "approved"
     dest.mkdir()
     (dest / path.name).write_bytes(path.read_bytes())
     assert hashlib.sha256((dest / path.name).read_bytes()).hexdigest() == ref
-    cli(root, "publisher", "delivered", *args, "destination SHA-256 verified", "--revision", ref)
-    cli(root, "lead", "delivery", a, *req, "--action", "publish", "--authority", "retry", fail=True)
+    done = ("delivered", *args, "destination SHA-256 verified", "--revision", ref)
+    assert "needs --live-evidence" in cli(root, "publisher", *done, fail=True)
+    live = root / "live.json"
+    live.write_text(json.dumps({"target": "approved folder", "revision": "b"*64, "checks": {}}))
+    assert "Running revision differs" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    live.write_text(json.dumps({"target": "approved folder", "revision": ref, "checks": {}}))
+    assert "Missing passing live evidence for import-fix" in cli(
+        root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    assert cli(root, "lead", "job", args[0])["state"] == "active"
+    final_evidence = {"target": "approved folder", "revision": ref,
+                      "checks": {"import-fix": {"status": "passed", "evidence": "observed installed package and import"}}}
+    live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    cli(root, "publisher", *done, "--live-evidence", live.name)
+    assert cli(root, "lead", "job", args[0])["live_evidence"]["verified"] == {
+        "import-fix": "observed installed package and import"}
+    cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
     assert not (root / ".git").exists()
     assert not cli(root, "lead", "plan")["service_jobs"]
     usage = cli(root, "lead", "usage")

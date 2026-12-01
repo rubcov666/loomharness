@@ -15,7 +15,7 @@ FAKE_CLAUDE = """import json, sys
 prompt = sys.argv[sys.argv.index("-p") + 1]
 print(json.dumps({"result": "done", "total_cost_usd": 0.01,
                   "usage": {"claude-sonnet": {"input_tokens": 10, "output_tokens": 5}}}))
-print("PROMPT_WAS:" + prompt[:400].replace("\\n", " | "), file=sys.stderr)
+print("PROMPT_WAS:" + prompt.replace("\\n", " | "), file=sys.stderr)
 """
 FAKE_GEMINI = """import json, sys
 prompt = sys.argv[sys.argv.index("-p") + 1]
@@ -114,6 +114,7 @@ with tempfile.TemporaryDirectory() as folder:
     text = Path(report["log"]).read_text(encoding="utf8")
     assert "Fix import" in text and "PROMPT_WAS:" in text and "tests pass" in text
     assert "User-facing output language: ru." in text
+    assert "options and a recommendation before dependent edits" in text
     assert (root / ".loomharness" / "runs").is_dir()
 
     # Reject a bad ticket and release the first card for the second run.

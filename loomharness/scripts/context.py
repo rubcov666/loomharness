@@ -518,6 +518,9 @@ def main():
     checks.add_argument("--windows-host", help="explicit Windows OpenSSH alias for the read-only probe")
     checks.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     checks.add_argument("--jobs", type=int, default=1, help="parallel checks with independent resources")
+    promotion = sub.add_parser("promotion-check", help="reconcile staged changes and verify the live deployment")
+    promotion.add_argument("plan", type=Path)
+    promotion.add_argument("--live", type=Path, help="evidence from the running deployment")
     resources_parser = sub.add_parser("resources", help="read a compact host resource snapshot")
     resources_parser.add_argument("--windows-host", help="explicit Windows OpenSSH alias for the read-only probe")
     resources_parser.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
@@ -539,9 +542,12 @@ def main():
             return run_jobs.run(cwd, args)
         except sqlite3.Error as error:
             sys.exit(str(error))
-    if args.action in ("symbol", "build-check"):
+    if args.action in ("symbol", "build-check", "promotion-check"):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import hk
+        if args.action == "promotion-check":
+            print(json.dumps(hk.load("promotion")["check"](args.plan, args.live), ensure_ascii=False, separators=(",", ":")))
+            return 0
         if args.action == "symbol":
             return hk.load("symbols")["show"](args.path, args.name)
         return hk.load("build_check")["check"](args)

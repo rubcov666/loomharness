@@ -53,6 +53,15 @@ DIRECT_CHOICES = {
     "включи хуки харнесса": True, "отключи хуки харнесса": False,
 }
 ANSWERS = {"да": True, "нет": False, "yes": True, "no": False}
+DECISION_HINT = (
+    "Check proposed approaches independently against current evidence and explain any disagreement. "
+    "For an unresolved material choice, present options and recommend one. The coordinator gets the owner's choice "
+    "before dependent changes. Apply agreed decisions and clear fixes directly. "
+)
+WORKER_DECISIONS = (
+    "Check assumptions against project evidence. Send disagreements and unresolved material choices to the "
+    "coordinator with viable options and a recommendation before dependent edits."
+)
 SKILL_HINT = (
     "Use $loomharness for long tasks. Spawn an ad hoc temporary subagent only on an explicit request in this task. "
     "Read only the needed slice at the source (rg -n -C 2 for text). Search tool names, then fetch the exact schema. "
@@ -214,7 +223,9 @@ def session_hint(db, root, session, *, only_if_new=False, board=None):
     )
     if fallback := read_review_fallback():
         delegation += f"If current settings cannot be resolved or inherited, the configured read-only fallback is {fallback}. "
-    return (workflow_prefix(version) + " " + REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT + delegation +
+    return (workflow_prefix(version) + " " + REPLY_LANGUAGE + " " + DECISION_HINT + team_hint + git_hint + SKILL_HINT + delegation +
+            "For production, record staged changes as included or deferred and pin the tested revision with "
+            "context.py promotion-check. Verify the running revision and every included change before reporting delivery. "
             "Before a deployment or heavy build or test, use context.py resources and a guarded start --heavy. "
             "Use the shared snapshot. When work is deferred, keep ready work queued and switch to a quick planned task. "
             "Append the file path to the command below. Use --start/--lines for lines, --find for text, "

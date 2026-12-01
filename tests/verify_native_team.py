@@ -70,6 +70,7 @@ def main():
         route = call("dispatch", first, "--available", "none")
         assert route["taskName"] == "designer" and route["operation"] == "spawn_agent"
         assert route["model"] == "example-current" and route["thinking"] == "high"
+        assert "options and a recommendation before dependent edits" in route["brief"]["on_blocker"]
         designer = "/root/designer"
         ticket = route["brief"]["ticket"]
         call("dispatch", second, "--agent-role", "designer", "--available", "none", error="already assigned")
@@ -120,6 +121,31 @@ def main():
         call("job-claim", job["job"], job["ticket"], actor=reviewer)
         call("verdict", job["job"], job["ticket"], "approve", "Evidence matches", "--revision", second_revision,
              actor=reviewer)
+
+        promotion = project / "promotion.json"
+        promotion.write_text(json.dumps({
+            "target": "production fixture", "revision": first_revision,
+            "staged": ["navigation", "style"],
+            "include": {"navigation": {"revision": first_revision, "status": "passed", "evidence": "staging check"}},
+            "defer": {"style": "separate release"},
+        }), encoding="utf-8")
+        release = call("delivery", first, "--revision", first_revision, "--target", "production fixture",
+                       "--action", "publish", "--effects", "service", "--authority", "test owner",
+                       "--promotion", promotion.name, "--available", "none")
+        assert release["taskName"] == "release"
+        delivery = release["brief"]
+        publisher = "/root/release"
+        call("job-bind", delivery["job"], delivery["ticket"], publisher)
+        call("job-claim", delivery["job"], delivery["ticket"], actor=publisher)
+        finish = ("delivered", delivery["job"], delivery["ticket"], "confirmed at target", "--revision", first_revision)
+        call(*finish, actor=publisher, error="needs --live-evidence")
+        live = project / "live.json"
+        live.write_text(json.dumps({
+            "target": "production fixture", "revision": first_revision,
+            "checks": {"navigation": {"status": "passed", "evidence": "live check"}},
+        }), encoding="utf-8")
+        assert call(*finish, "--live-evidence", live.name, actor=publisher)["state"] == "done"
+        assert call(*finish, actor=publisher)["state"] == "done"
 
         candidate = project / "shared-candidate.txt"
         candidate.write_text("The same candidate has two acceptance criteria", encoding="utf-8")

@@ -367,8 +367,7 @@ def native_service(db, root, args, actor, lead, job, owner):
     require(job["kind"] == "delivery" and job["revision"] == args.revision, "invalid delivery revision")
     if job["state"] != "done":
         require(job["state"] == "active", "claim delivery job first")
-        flow["verify_job_files"](db, root, job)
-        db.execute("UPDATE jobs SET state='done',note=? WHERE id=?", (args.note, args.id))
+        return flow["complete_delivery"](db, root, job, args)
     else:
         require(job["note"] == args.note, "a different delivery result was recorded")
     return {"job": args.id, "state": "done"}

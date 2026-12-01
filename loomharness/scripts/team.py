@@ -29,8 +29,8 @@ flow = hk.load("team_flow")
 models, queue = flow["models"], flow["queue"]
 model_policy = flow["model_policy"]
 initiative = hk.load("initiative")
-ON_BLOCKER = ("Continue available work. At turn end, tell the coordinator what blocks you, what you checked, "
-              "and which answer you need. The coordinator asks the owner.")
+ON_BLOCKER = (harness_ns["WORKER_DECISIONS"] +
+              " Continue available work and report what blocks you and what you checked. The coordinator asks the owner.")
 # Headless card drivers are implemented in team_driver.py. Desktop dispatch
 # uses Codex create_thread/send_message_to_thread operations.
 DRIVERS = ("claude", "gemini", "antigravity", "opencode", "dsh")

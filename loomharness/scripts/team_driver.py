@@ -111,6 +111,7 @@ def card_prompt(card, project, brief_deps, reply_language=None):
     if brief_deps:
         parts.append("Accepted dependencies: " + ", ".join(f"#{d['id']}" for d in brief_deps))
     parts.append("Work in the project within the write scope. Summarize changes, checks, and remaining risks.")
+    parts.append(hk.load("harness")["WORKER_DECISIONS"])
     parts.append(f"User-facing output language: {reply_language}." if reply_language else
                  "Use the user's requested language for the reply, otherwise the language of the task.")
     return "\n".join(parts)

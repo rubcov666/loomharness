@@ -74,6 +74,26 @@ def run_checks(root, tool):
     changed = run(build_args, [*test[:2], script+"; pathlib.Path(sys.argv[3]).write_bytes(b'changed')", *test[3:]], 2)
     assert "changed during validation" in changed["first_issue"]["message"]
 
+    plan = root / "promotion.json"
+    scope = {"target": "production", "revision": ref, "staged": ["fix", "later"],
+             "include": {"fix": {"revision": ref, "status": "passed", "evidence": "staging artifact check"}},
+             "defer": {}}
+    plan.write_text(json.dumps(scope), encoding="utf-8")
+    assert "include or defer decision: later" in invoke("promotion-check", plan).stderr
+    scope["defer"]["later"] = "acceptance pending"
+    scope["include"]["fix"]["revision"] = other
+    plan.write_text(json.dumps(scope), encoding="utf-8")
+    assert "different revision" in invoke("promotion-check", plan).stderr
+    scope["include"]["fix"]["revision"] = ref
+    plan.write_text(json.dumps(scope), encoding="utf-8")
+    assert json.loads(invoke("promotion-check", plan).stdout)["status"] == "ready"
+    live = root / "live.json"
+    evidence = {"target": "production", "revision": ref,
+                "checks": {"fix": {"status": "passed", "evidence": "observed runtime behavior"}}}
+    live.write_text(json.dumps(evidence), encoding="utf-8")
+    verified = json.loads(invoke("promotion-check", plan, "--live", live).stdout)
+    assert verified["status"] == "verified" and verified["verified"] == {"fix": "observed runtime behavior"}
+
     java = root / "Store.java"
     java.write_text('''class Store {
         // void find(int fake) {}

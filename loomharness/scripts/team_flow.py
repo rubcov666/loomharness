@@ -104,6 +104,26 @@ def verify_job_files(db, root, job):
         verify_candidate(db, root, row["revision"], row["artifact"])
 
 
+def promotion_record(db, job_id):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_promotions'").fetchone():
+        return None
+    return db.execute("SELECT plan,live FROM delivery_promotions WHERE job=?", (job_id,)).fetchone()
+
+
+def complete_delivery(db, root, job, args):
+    verify_job_files(db, root, job)
+    promotion = promotion_record(db, job["id"])
+    live = getattr(args, "live_evidence", None)
+    if promotion:
+        check(live, "production delivery needs --live-evidence")
+        verified = hk.load("promotion")["verify_live"](json.loads(promotion["plan"]), root / live)
+        db.execute("UPDATE delivery_promotions SET live=? WHERE job=?", (json.dumps(verified), job["id"]))
+    else:
+        check(not live, "live evidence requires a saved promotion plan")
+    db.execute("UPDATE jobs SET state='done',note=? WHERE id=?", (args.note, job["id"]))
+    return {"job": job["id"], "state": "done"}
+
+
 def has_review_items(db):
     return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='review_items'").fetchone()
 
@@ -143,6 +163,7 @@ def add_commands(cmds, text):
     delivery.add_argument("--target", type=text, required=True)
     delivery.add_argument("--effects", choices=("handoff", "git", "service"), nargs="+", default=["handoff"])
     delivery.add_argument("--authority", type=text, help="reference to direct user authorization for publish")
+    delivery.add_argument("--promotion", type=Path, help="staged change inventory for a production deployment")
     for name in ("job", "job-bind", "job-claim", "verdict", "verdicts", "delivered", "job-cancel"):
         parser = cmds.add_parser(name)
         parser.add_argument("id", type=int)
@@ -157,6 +178,8 @@ def add_commands(cmds, text):
             parser.add_argument("file", type=Path, help="JSON verdicts, or - for stdin")
         if name in ("verdict", "delivered"):
             parser.add_argument("--revision", type=revision, required=True)
+        if name == "delivered":
+            parser.add_argument("--live-evidence", type=Path, help="evidence from the running production deployment")
         if name in ("verdict", "delivered", "job-cancel"):
             parser.add_argument("note", type=text)
 
@@ -218,6 +241,10 @@ def job_info(db, job, lead):
     record["thread"] = chat[0] if chat else None
     if job["kind"] == "review" and (run := queue["current"](db, job["id"])):
         record["test"] = run
+    if job["kind"] == "delivery" and (promotion := promotion_record(db, job["id"])):
+        record["promotion"] = json.loads(promotion["plan"])
+        if promotion["live"]:
+            record["live_evidence"] = json.loads(promotion["live"])
     return record
 
 
@@ -254,6 +281,7 @@ def assign(db, p, root, a):
         check(not db.execute("SELECT 1 FROM jobs WHERE kind=? AND state IN ('offered','active')", (kind,)).fetchone(),
               "service chat already assigned; current job is visible in plan")
     target = action = authority = None
+    promotion = None
     effects = ""
     ids = sorted(set(a.tasks))
     if kind == "review":
@@ -282,6 +310,11 @@ def assign(db, p, root, a):
         check("git" not in a.effects or (policy and policy["mode"] == "existing"), "Git disabled for this project")
         effects = ",".join(sorted(set(a.effects)))
         check(action != "publish" or authority, "publish needs the user's release instruction")
+        if getattr(a, "promotion", None):
+            check(action == "publish", "a promotion plan applies to a published deployment")
+            promotion = hk.load("promotion")["read_plan"](root / a.promotion)
+            check(promotion["target"] == target and promotion["revision"] == ref,
+                  "promotion plan does not match the delivery target and revision")
         notes = []
         for tid in ids:
             approved = db.execute("""SELECT r.note,t.title,t.evidence,s.artifact FROM review_items r
@@ -300,6 +333,11 @@ def assign(db, p, root, a):
     jid = db.execute("INSERT INTO jobs(kind,ticket,revision,target,action,authority,effects) VALUES(?,?,?,?,?,?,?)",
                      (kind,ticket,ref,target,action,authority,effects)).lastrowid
     db.executemany("INSERT INTO job_tasks VALUES(?,?)", [(jid, tid) for tid in ids])
+    if promotion:
+        db.execute("""CREATE TABLE IF NOT EXISTS delivery_promotions (
+            job INTEGER PRIMARY KEY REFERENCES jobs(id), plan TEXT NOT NULL, live TEXT)""")
+        db.execute("INSERT INTO delivery_promotions(job,plan) VALUES(?,?)", (jid, json.dumps(promotion)))
+        brief["promotion"] = promotion
     if kind == "review":
         db.executemany("INSERT INTO review_items(job,task,revision) VALUES(?,?,?)",
                        [(jid, card["id"], card["revision"]) for card in cards])
@@ -426,6 +464,4 @@ def service(db, p, root, a, actor):
     check(job["state"] == "active", "claim service job first")
     check(job["revision"] == a.revision, "candidate changed; review the new version")
     check(a.cmd == "delivered" and job["kind"] == "delivery", "expected delivery job")
-    verify_job_files(db, root, job)
-    db.execute("UPDATE jobs SET state='done',note=? WHERE id=?", (a.note,a.id))
-    return {"job": a.id, "state": "done"}
+    return complete_delivery(db, root, job, a)

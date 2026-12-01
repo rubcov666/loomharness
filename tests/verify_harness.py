@@ -107,12 +107,17 @@ with tempfile.TemporaryDirectory() as fixture:
     assert "references/team.md" in first_enabled
     assert "init --goal GOAL --cards -" in first_enabled
     assert "then start or reuse its exact role" in first_enabled
+    assert "Check proposed approaches independently" in first_enabled
+    assert "owner's choice before dependent changes" in first_enabled
+    assert "Apply agreed decisions and clear fixes directly." in first_enabled
+    assert "context.py promotion-check" in first_enabled
+    assert "running revision and every included change" in first_enabled
     assert not (Path(env["CODEX_HOME"]) / "loomharness" / "teams").exists()
     # A repeat SessionStart of the same chat injects nothing (receipt dedup).
     assert event("SessionStart") is None
     assert event("UserPromptSubmit", prompt="Continue the investigation") is None
     old_chat = {"session": "already-open", "prompt": "Check all logs"}
-    old_key = json.dumps(["project", False, "1.3.0", "already-open", os.path.normcase(str(root.resolve()))])
+    old_key = json.dumps(["project", False, "1.5.0", "already-open", os.path.normcase(str(root.resolve()))])
     with closing(sqlite3.connect(Path(env["CODEX_HOME"]) / "loomharness/projects.sqlite3")) as db, db:
         db.execute("INSERT INTO delegation_notices VALUES (?)", (hashlib.sha256(old_key.encode()).digest(),))
     new_hint = note(event("UserPromptSubmit", **old_chat))
@@ -126,7 +131,9 @@ with tempfile.TemporaryDirectory() as fixture:
     assert doctor["lastHook"]["workflowVersion"] == version
     assert doctor["codexRegistry"]["status"] == "not_queried"
     live_edit = {"session": "live-edit", "target": "docs/guide.md"}
-    assert f"LoomHarness {version} workflow." in note(event("PreToolUse", **live_edit))
+    live_hint = note(event("PreToolUse", **live_edit))
+    assert f"LoomHarness {version} workflow." in live_hint
+    assert "owner's choice before dependent changes" in live_hint
     assert event("PreToolUse", **live_edit) is None
     assert event("UserPromptSubmit", session="live-edit", prompt="Continue") is None
     checkpoint = root / ".loomharness" / "checkpoint.json"

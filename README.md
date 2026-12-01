@@ -1,6 +1,6 @@
 # LoomHarness
 
-**English** · [Русский](SIMPLE.md) · Version **1.5.0**
+**English** · [Русский](SIMPLE.md) · Version **1.5.1**
 
 LoomHarness helps AI assistants save tokens on any type of task, from coding and research to working with documents and data. It selects relevant content from files, logs and tables locally while keeping the full source available. It also helps reuse previous checks and organize work across agents. For larger tasks, the coordinator acts as product manager and reuses agents by role.
 
@@ -44,6 +44,7 @@ Codex CLI · Claude Code · Gemini CLI · OpenCode · Antigravity CLI (experimen
 | `context.py map` | Points to relevant files and source lines. |
 | `records.py` · `metrics.py` | Filters records and summarizes counts, totals and alerts. |
 | `context.py reuse` · `context.py build-check` | Checks whether earlier results still apply. |
+| `context.py promotion-check` | Compares the staging inventory, tested revision and observed production checks. |
 | `history.py budget` · `checkpoint` | Estimates when to summarize a long chat and saves short stage handoffs. |
 | `team.py` · `team.py usage` | Tracks owners, tasks, reviews and token use. |
 | `harness.py doctor` · `context.py audit` | Checks hook setup and finds repeated instructions. |
