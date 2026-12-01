@@ -206,7 +206,8 @@ def call_tool(name, arguments):
         raise ValueError("Tool arguments must be an object.")
     if name == "harness_promotion_check":
         live = resolve_path(args["live"], None) if "live" in args else None
-        result = hk.load("promotion")["check"](resolve_path(args["plan"], None), live)
+        plan = resolve_path(args["plan"], None)
+        result = hk.load("promotion")["check"](plan, live, root=plan.resolve().parent)
         text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
     elif name == "harness_context_budget":
         text = json.dumps(history.budget(**args))

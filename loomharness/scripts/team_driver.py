@@ -109,7 +109,12 @@ def card_prompt(card, project, brief_deps, reply_language=None, *, analysis=Fals
         f"Write scope: {card['scope']}", f"Acceptance: {card['criterion']}", f"Estimate: {card['hours']} h",
     ]
     if brief_deps:
-        parts.append("Accepted dependencies: " + ", ".join(f"#{d['id']}" for d in brief_deps))
+        parts.append("Accepted dependencies: " + json.dumps(brief_deps, ensure_ascii=False, separators=(",", ":")))
+        if any("read" in dependency for dependency in brief_deps):
+            helper = Path(__file__).with_name("team.py").resolve()
+            parts.append(f'To load a dependency in full, run "{sys.executable}" -I "{helper}" --project "{project}" show ID.')
+    if card.get("review"):
+        parts.append(f"Previous review: {card['review']}")
     if analysis:
         parts.append("Read sources and write only the assigned report. Send decisions to the coordinator.")
     else:
@@ -135,12 +140,12 @@ def run_card(a):
         if not task or task["ticket"] != a.ticket or task["state"] not in ("reserved", "working"):
             raise ValueError("invalid dispatch ticket")
         project = db.execute("SELECT goal FROM project").fetchone()
-        deps = [dict(r) for r in db.execute(
-            "SELECT d.id, d.state FROM deps JOIN tasks d ON d.id = deps.needs WHERE deps.task=?",
-            (a.task,))]
+        deps = hk.load("team")["ready_dependencies"](db, a.task, brief=not a.full_brief)
+        if any(dependency["state"] != "accepted" for dependency in deps):
+            raise ValueError("A prerequisite is no longer accepted.")
         analysis = a.task in hk.load("initiative")["scan_ids"](db)
     card = {"id": task["id"], "role": task["role"], "title": task["title"], "scope": task["scope"],
-            "criterion": task["criterion"], "hours": task["hours"], "goal": project["goal"]}
+            "criterion": task["criterion"], "hours": task["hours"], "goal": project["goal"], "review": task["review"]}
     prompt = card_prompt(card, root, deps, a.reply_language, analysis=analysis)
 
     log_dir = root / ".loomharness" / "runs"
@@ -260,6 +265,7 @@ def main(argv=None):
     run.add_argument("--cli", choices=tuple(BINARY), required=True)
     run.add_argument("--model", default=None)
     run.add_argument("--reply-language", help="user's requested output language for this card")
+    run.add_argument("--full-brief", action="store_true", help="include full prerequisite evidence")
     run.add_argument("--project", type=Path, required=True)
     run.add_argument("--task", type=int, required=True)
     run.add_argument("--ticket", required=True)

@@ -10,7 +10,7 @@ Package the agreed revision. For accepted changes with different hashes, create 
 
 Record every change from the staging inventory, including changes that stay on staging after a partial release. Save the production target, tested revision, staged IDs, included changes with passing test evidence for that revision, and deferred changes with reasons.
 
-When the reviewed package and running artifact have different identifiers, set `runtime_revision` to the artifact revision from staging. Reference the tested package-to-artifact mapping in `runtime_evidence`. The board still pins the approved package revision.
+When the reviewed package and running artifact have different identifiers, set `runtime_revision` to the artifact revision from staging. Point `runtime_evidence` to a saved mapping that contains both revisions. The board still pins the approved package revision.
 
 `context.py promotion-check PLAN` verifies the inventory. MCP clients can use `harness_promotion_check`. For a published production job use `delivery --promotion PLAN`. A `publish` with `--effects service` defaults to production. Set `--environment staging` for a test deployment.
 
@@ -25,7 +25,7 @@ After deployment, read the running service's revision and verify each included c
     "import-fix": {
       "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "status": "passed",
-      "evidence": "staging artifact and focused import test report"
+      "evidence": {"path": "logs/staging.txt", "line": 12, "contains": "import smoke passed"}
     }
   },
   "defer": {"new-scheduler": "load acceptance check is pending"}
@@ -33,5 +33,7 @@ After deployment, read the running service's revision and verify each included c
 ```
 
 The live report uses the same `target`, the observed running `revision`, a `revision_evidence` reference to the running observation, and `checks` keyed by staged change ID. Included changes need `status: "passed"`. Deferred changes need `status: "absent"` or `"unchanged"`. Each check references live evidence in `evidence`. Report included changes verified in production, deferrals confirmed absent or unchanged, and any discrepancies.
+
+Use readable local files as evidence. Add `line`, `contains` or `sha256` to pin the observation when applicable. The running revision must appear in `revision_evidence` or match an explicitly pinned artifact SHA-256. Paths are relative to the project root for CLI and board commands, or to the plan's directory for the MCP tool. Absolute paths also work.
 
 If the external outcome is unknown, keep the job active, inspect the destination and tell the coordinator. Inspect it with `job JOB`. Once cancellation is confirmed the coordinator can run `job-cancel JOB "verified outcome"`. Access grants, hosting rules and service permissions are enforced by the executing tool.

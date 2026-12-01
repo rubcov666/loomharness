@@ -116,7 +116,9 @@ def complete_delivery(db, root, job, args):
     live = getattr(args, "live_evidence", None)
     if promotion:
         check(live, "production delivery needs --live-evidence")
-        verified = hk.load("promotion")["verify_live"](json.loads(promotion["plan"]), root / live)
+        path = root / live
+        proof = hk.load("evidence")["Evidence"](root, exclude=(path,))
+        verified = hk.load("promotion")["verify_live"](json.loads(promotion["plan"]), path, proof=proof)
         db.execute("UPDATE delivery_promotions SET live=? WHERE job=?", (json.dumps(verified), job["id"]))
     else:
         check(not live, "live evidence requires a saved promotion plan")
@@ -317,7 +319,9 @@ def assign(db, p, root, a):
             environment = "production"
         if getattr(a, "promotion", None):
             check(action == "publish" and environment != "staging", "a promotion plan applies to a production publish")
-            promotion = hk.load("promotion")["read_plan"](root / a.promotion)
+            path = root / a.promotion
+            proof = hk.load("evidence")["Evidence"](root, exclude=(path,))
+            promotion = hk.load("promotion")["read_plan"](path, proof=proof)
             check(promotion["target"] == target and promotion["revision"] == ref,
                   "promotion plan does not match the delivery target and revision")
             environment = "production"

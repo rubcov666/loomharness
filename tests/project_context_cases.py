@@ -76,8 +76,10 @@ def run_checks(root, tool):
     assert "changed during validation" in changed["first_issue"]["message"]
 
     plan = root / "promotion.json"
+    stage_log = root / "staging.log"
+    stage_log.write_text("staging artifact check passed\n", encoding="utf-8")
     scope = {"target": "production", "revision": ref, "staged": ["fix", "later"],
-             "include": {"fix": {"revision": ref, "status": "passed", "evidence": "staging artifact check"}},
+             "include": {"fix": {"revision": ref, "status": "passed", "evidence": stage_log.name}},
              "defer": {}}
     plan.write_text(json.dumps(scope), encoding="utf-8")
     assert "include or defer decision: later" in invoke("promotion-check", plan).stderr
@@ -89,12 +91,25 @@ def run_checks(root, tool):
     plan.write_text(json.dumps(scope), encoding="utf-8")
     assert json.loads(invoke("promotion-check", plan).stdout)["status"] == "ready"
     live = root / "live.json"
-    evidence = {"target": "production", "revision": ref, "revision_evidence": "running digest receipt",
-                "checks": {"fix": {"status": "passed", "evidence": "observed runtime behavior"},
-                           "later": {"status": "unchanged", "evidence": "running flag stayed off"}}}
+    live_log = root / "runtime-observation.log"
+    live_check = {"path": live_log.name, "line": 2, "contains": "observed runtime behavior"}
+    evidence = {"target": "production", "revision": ref, "revision_evidence": live_log.name,
+                "checks": {"fix": {"status": "passed", "evidence": live_check},
+                           "later": {"status": "unchanged", "evidence": {
+                               "path": live_log.name, "line": 3, "contains": "running flag stayed off"}}}}
+    live.write_text(json.dumps(evidence), encoding="utf-8")
+    assert str(live_log.name) in invoke("promotion-check", plan, "--live", live).stderr
+    observation = "observed runtime behavior\nrunning flag stayed off\n"
+    live_log.write_text(f"running {other}\n" + observation, encoding="utf-8")
+    assert invoke("promotion-check", plan, "--live", live).returncode
+    live_log.write_text(f"running {other}{ref}\n" + observation, encoding="utf-8")
+    assert invoke("promotion-check", plan, "--live", live).returncode
+    live_log.write_text(f"running {ref}\n" + observation, encoding="utf-8")
+    live.write_text(json.dumps({**evidence, "revision_evidence": live.name}), encoding="utf-8")
+    assert invoke("promotion-check", plan, "--live", live).returncode
     live.write_text(json.dumps(evidence), encoding="utf-8")
     verified = json.loads(invoke("promotion-check", plan, "--live", live).stdout)
-    assert verified["status"] == "verified" and verified["verified"] == {"fix": "observed runtime behavior"}
+    assert verified["status"] == "verified" and verified["verified"] == {"fix": live_check}
     assert verified["deferred"]["later"]["status"] == "unchanged"
 
     installed = root / "installed"
@@ -119,10 +134,13 @@ def run_checks(root, tool):
     scope["runtime_revision"] = other
     plan.write_text(json.dumps(scope), encoding="utf-8")
     assert "candidate-to-runtime mapping" in invoke("promotion-check", plan).stderr
-    scope["runtime_evidence"] = "staging package manifest"
+    mapping = root / "staging-mapping.txt"
+    mapping.write_text(f"candidate {ref} produced artifact {other}\n", encoding="utf-8")
+    scope["runtime_evidence"] = mapping.name
     plan.write_text(json.dumps(scope), encoding="utf-8")
     assert "Running revision differs" in invoke("promotion-check", plan, "--live", live).stderr
     evidence["revision"] = other
+    live_log.write_text(f"running {other}\n" + observation, encoding="utf-8")
     live.write_text(json.dumps(evidence), encoding="utf-8")
     result = json.loads(invoke("promotion-check", plan, "--live", live).stdout)
     assert result["revision"] == other and result["candidate_revision"] == ref

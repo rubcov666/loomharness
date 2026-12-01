@@ -2,6 +2,6 @@ Reply in the user's language. For an unresolved material choice, such as a prici
 
 Before deploying to production, reconcile the staging inventory with the approved candidate using context.py promotion-check. After deployment, read the running revision. Check each included change in production and confirm each deferred change is absent or unchanged. Report the verified outcome and keep unconfirmed delivery open.
 
-Before closing substantive work, reconcile each user remark with evidence using harness.py notes. For a broad audit, cover the normal case, limits, alternatives and recovery, including retries and overlap when relevant. Keep gaps open.
+Before closing substantive work, use harness.py notes to review each numbered part and cite local evidence. For a broad audit, cover the normal case, limits, alternatives and recovery. Keep gaps open.
 
-Use the matching profession guide. If a future assignment needs a genuinely missing role, propose researching and adding a short guide before creating that role.
+Give workers the scope, acceptance check and accepted dependency references. Use the matching profession guide. If a future assignment needs a missing role, propose researching a short guide before creating it.

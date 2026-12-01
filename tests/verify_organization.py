@@ -122,8 +122,10 @@ def scenario(root):
     args = ticket(root, "publisher", prep)
     cli(root, "publisher", "delivered", *args, "prepared", "--revision", ref)
     manifest = root / "promotion.json"
+    stage_proof = root / "stage-check.txt"
+    stage_proof.write_text("tested artifact smoke passed\n", encoding="utf-8")
     plan = {"target": "approved folder", "revision": ref, "staged": ["import-fix", "new-scheduler"],
-            "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": "tested artifact smoke"}},
+            "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": stage_proof.name}},
             "defer": {}}
     manifest.write_text(json.dumps(plan), encoding="utf-8")
     assert "needs --promotion" in cli(root, "lead", "delivery", a, *req, "--action", "publish",
@@ -150,8 +152,11 @@ def scenario(root):
     assert "Missing passing live evidence for import-fix" in cli(
         root, "publisher", *done, "--live-evidence", live.name, fail=True)
     assert cli(root, "lead", "job", args[0])["state"] == "active"
-    final_evidence = {"target": "approved folder", "revision": ref, "revision_evidence": "installed file SHA-256",
-                      "checks": {"import-fix": {"status": "passed", "evidence": "observed installed package and import"}}}
+    runtime = root / "runtime-check.txt"
+    runtime.write_text(f"Installed file SHA-256 {ref}\nImport passed\nScheduler absent\n", encoding="utf-8")
+    import_check = {"path": runtime.name, "line": 2, "contains": "Import passed"}
+    final_evidence = {"target": "approved folder", "revision": ref, "revision_evidence": runtime.name,
+                      "checks": {"import-fix": {"status": "passed", "evidence": import_check}}}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
     assert "deferred change new-scheduler" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
     final_evidence["checks"]["new-scheduler"] = {"status": "present", "evidence": "staged class is present"}
@@ -159,11 +164,15 @@ def scenario(root):
     assert "Deferred change found in production" in cli(
         root, "publisher", *done, "--live-evidence", live.name, fail=True)
     assert cli(root, "lead", "job", args[0])["state"] == "active"
-    final_evidence["checks"]["new-scheduler"] = {"status": "absent", "evidence": "installed classes"}
+    final_evidence["checks"]["new-scheduler"] = {"status": "absent", "evidence": {
+        "path": runtime.name, "line": 3, "contains": "Scheduler absent"}}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    stage_proof.unlink()
+    assert stage_proof.name in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    stage_proof.write_text("tested artifact smoke passed\n", encoding="utf-8")
     cli(root, "publisher", *done, "--live-evidence", live.name)
     receipt = cli(root, "lead", "job", args[0])["live_evidence"]
-    assert receipt["verified"] == {"import-fix": "observed installed package and import"}
+    assert receipt["verified"] == {"import-fix": import_check}
     assert receipt["deferred"]["new-scheduler"]["status"] == "absent"
     cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
     assert not (root / ".git").exists()

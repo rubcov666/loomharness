@@ -116,7 +116,7 @@ with tempfile.TemporaryDirectory() as fixture:
     # A repeat SessionStart of the same chat injects nothing (receipt dedup).
     assert event("SessionStart") is None
     assert event("UserPromptSubmit", prompt="Continue the investigation") is None
-    old_chat = {"session": "already-open", "prompt": "Check all logs"}
+    old_chat = {"session": "already-open", "prompt": "Check all logs", "message_id": "already-open-request"}
     old_key = json.dumps(["project", False, "1.5.0", "already-open", os.path.normcase(str(root.resolve()))])
     with closing(sqlite3.connect(Path(env["CODEX_HOME"]) / "loomharness/projects.sqlite3")) as db, db:
         db.execute("INSERT INTO delegation_notices VALUES (?)", (hashlib.sha256(old_key.encode()).digest(),))
@@ -183,9 +183,10 @@ with tempfile.TemporaryDirectory() as fixture:
                                                prompt=initial))
     rollout = root / "steering.jsonl"
 
-    def item(message, chat=feedback_chat, kind="UserMessage"):
+    def item(message, chat=feedback_chat, kind="UserMessage", message_id=None):
         return json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "thread_id": chat,
-            "turn_id": active_turn, "item": {"type": kind, "content": [{"text": message}]}}}, ensure_ascii=False)
+            "turn_id": active_turn, "item": {"type": kind, "id": message_id, "content": [{"text": message}]}}},
+            ensure_ascii=False)
 
     later = item("Also check the stored receipt.")
     rollout.write_text("\n".join((item(initial), item(extra), item("Other chat", chat="elsewhere"),
@@ -199,22 +200,41 @@ with tempfile.TemporaryDirectory() as fixture:
     assert [row["text"] for row in page["notes"]] == [initial, extra]
     audit_id, extra_id = [row["id"] for row in page["notes"]]
     assert json.loads(run(*tracking, "check", ok=False))["pending_count"] == 2
+    sections = json.loads(run(*tracking, "show", str(extra_id)))["parts"]
+    assert [section["part"] for section in sections] == [1, 2] and "частичной оплаты" in sections[1]["text"]
+    run(*tracking, "review", "-", raw=json.dumps([{"id": audit_id, "dismissed": "ordinary note"}]), ok=False)
+    proof = root / "auction-check.log"
+    proof.write_text("ordinary purchase passed\npartial purchase and retry passed\ncutoff passed\n", encoding="utf-8")
+    normal = {"path": proof.name, "line": 1, "contains": "ordinary purchase passed"}
+    retry = {"path": proof.name, "line": 2, "contains": "partial purchase and retry passed"}
+    cutoff = {"path": proof.name, "line": 3, "contains": "cutoff passed"}
+    partial = {"id": extra_id, "items": [{"part": 1, "key": "stats", "request": "Show equipment stats",
+                                          "status": "open", "evidence": "staging only"}]}
+    summary = json.loads(run(*tracking, "review", "-", raw=json.dumps([partial])))
+    assert summary["missing_parts"][str(extra_id)] == [2]
+    assert json.loads(run(*tracking, "check", str(extra_id), ok=False))["state"] == "needs_review"
+    bad = {"id": extra_id, "items": [{"part": 2, "request": "Retry partial payment",
+                                     "status": "verified", "evidence": "missing-receipt.log"}]}
+    run(*tracking, "review", "-", raw=json.dumps([bad]), ok=False)
     reviews = [{"id": audit_id, "items": [{"request": "Inspect auction paths", "status": "verified",
-                                          "evidence": "Auction receipt"}],
-                "audit": {"normal": {"status": "verified", "evidence": "ordinary purchase"}}},
-               {"id": extra_id, "items": [{"request": "Show equipment stats", "status": "open",
-                                          "evidence": "staging only"},
-                                         {"request": "Retry partial payment", "status": "verified",
-                                          "evidence": "paid receipt after cancellation"}]}]
+                                          "evidence": normal}],
+                "audit": {"normal": {"status": "verified", "evidence": normal}}},
+               {"id": extra_id, "items": [{"part": 2, "request": "Retry partial payment", "status": "verified",
+                                          "evidence": retry}]}]
     summary = json.loads(run(*tracking, "review", "-", raw=json.dumps(reviews)))
     assert summary["open"] == [extra_id] and summary["missing_audit"][str(audit_id)] == [
         "boundary", "alternatives", "recovery"]
+    assert [entry["part"] for entry in json.loads(run(*tracking, "show", str(extra_id)))["review"]["items"]] == [1, 2]
     assert json.loads(run(*tracking, "check", ok=False))["state"] == "needs_review"
-    reviews[0]["audit"].update(boundary={"status": "verified", "evidence": "budget at cutoff"},
+    reviews[0]["audit"].update(boundary={"status": "verified", "evidence": cutoff},
                                alternatives={"status": "na", "evidence": "only one entry route in scope"},
-                               recovery={"status": "verified", "evidence": "partial purchase and retry"})
+                               recovery={"status": "verified", "evidence": retry})
     assert json.loads(run(*tracking, "review", "-", raw=json.dumps(reviews)))["state"] == "open"
     assert json.loads(run(*tracking, "check", str(audit_id)))["state"] == "ready"
+    previous_proof = proof.read_text(encoding="utf-8")
+    proof.write_text(previous_proof.replace("cutoff passed", "cutoff failed"), encoding="utf-8")
+    assert str(audit_id) in json.loads(run(*tracking, "check", str(audit_id), ok=False))["invalid_evidence"]
+    proof.write_text(previous_proof, encoding="utf-8")
     assert event("Stop", **stop) is None
     with rollout.open("a", encoding="utf-8") as output:
         output.write(later[30:] + "\n")
@@ -224,6 +244,23 @@ with tempfile.TemporaryDirectory() as fixture:
     note_args = ("add", "Add a manual follow-up", "--source", "owner-1")
     assert json.loads(run(*portable, *note_args))["total"] == 1
     assert json.loads(run(*portable, *note_args))["total"] == 1
+    repeated_chat = "repeated-test"
+    repeated = ("notes", "--session", repeated_chat)
+    request = "Check that the receipt survives."
+    event("UserPromptSubmit", session=repeated_chat, prompt=request)
+    first = json.loads(run(*repeated, "list"))["notes"][0]["id"]
+    accepted = {"id": first, "items": [{"request": request, "status": "verified", "evidence": normal}]}
+    assert json.loads(run(*repeated, "review", "-", raw=json.dumps([accepted])))["state"] == "ready"
+    event("UserPromptSubmit", session=repeated_chat, prompt=request)
+    event("UserPromptSubmit", session=repeated_chat, prompt=request, message_id="next-message")
+    event("UserPromptSubmit", session=repeated_chat, prompt=request, message_id="next-message")
+    repeats = root / "repeats.jsonl"
+    copies = [item(request, chat=repeated_chat, message_id=oid) for oid in ("first", "second", "next-message", "next-message")]
+    repeats.write_text("\n".join(copies) + "\n", encoding="utf-8")
+    replay = ("notes", "--session", repeated_chat, "--transcript", str(repeats))
+    pending = json.loads(run(*replay, "check", ok=False))
+    assert (pending["total"], pending["pending_count"]) == (3, 2)
+    assert json.loads(run(*replay, "check", ok=False)) == pending
     checkpoint = root / ".loomharness" / "checkpoint.json"
     checkpoint.parent.mkdir(exist_ok=True)
     checkpoint.write_text("{}", encoding="utf-8")

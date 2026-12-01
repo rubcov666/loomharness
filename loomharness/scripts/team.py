@@ -161,7 +161,7 @@ def build_parser():
             sub.add_argument("--work-type", type=nonempty)
             sub.add_argument("--stage", choices=("bounded","standard","diagnosis"))
             detail = sub.add_mutually_exclusive_group()
-            detail.add_argument("--brief", action="store_true", help="include only prerequisite IDs and states")
+            detail.add_argument("--brief", action="store_true", help="include compact prerequisite evidence")
             detail.add_argument("--full-brief", action="store_true", help="include even this worker's own earlier evidence")
         if cmd == "show":
             sub.add_argument("--brief", action="store_true",
@@ -179,15 +179,27 @@ def build_parser():
     return parser
 
 
-def ready_dependencies(db, task, *, brief=False, recipient=None):
-    if brief:
-        return [dict(r) for r in db.execute(
-            "SELECT id,state FROM deps JOIN tasks ON needs=id WHERE task=? ORDER BY id", (task,))]
-    # A continuing worker wrote its own evidence. Always include the reviewer's feedback.
-    return [dict(r) for r in db.execute("""
-        SELECT t.id,t.state,CASE WHEN c.thread=? THEN NULL ELSE t.evidence END AS evidence,t.review
-        FROM deps d JOIN tasks t ON t.id=d.needs LEFT JOIN chats c ON c.slot=t.slot
-        WHERE d.task=? ORDER BY t.id""", (recipient, task))]
+def compact_dependencies(dependencies):
+    result = []
+    for dependency in dependencies:
+        row = dict(dependency)
+        for field in ("evidence", "review"):
+            text = row.get(field)
+            if text and len(text) > 320:
+                row[field] = text[:320] + "…"
+                row["read"] = f"team.py show {row['id']}"
+        result.append(row)
+    return result
+
+
+def ready_dependencies(db, task, *, brief=False):
+    organized = flow["enabled"](db)
+    fields = ",s.revision,s.artifact" if organized else ""
+    join = "LEFT JOIN submissions s ON s.task=t.id" if organized else ""
+    rows = [dict(r) for r in db.execute(f"""
+        SELECT t.id,t.state,t.title,t.evidence,t.review{fields}
+        FROM deps d JOIN tasks t ON t.id=d.needs {join} WHERE d.task=? ORDER BY t.id""", (task,))]
+    return compact_dependencies(rows) if brief else rows
 
 
 def capacity(p, card, busy, scans):
@@ -333,13 +345,18 @@ def save_card(db, p, a):
     return {"id": task}
 
 
+def card_brief(root, project, card, ticket, dependencies):
+    return {"project": str(root), "id": card["id"], "ticket": ticket, "goal": project["goal"], "role": card["role"],
+            "task": card["title"], "scope": card["scope"], "acceptance": card["criterion"], "hours": card["hours"],
+            "prerequisites": dependencies, "feedback": card["review"]}
+
+
 def dispatch(db, p, t, a, root):
     require(t["state"] == "open", "already dispatched or closed; inspect show before retry")
     slot = f'task/{a.id}' if p["mode"] == "tasks" else f'role/{t["role"]}'
     owner = db.execute("SELECT thread FROM chats WHERE slot=?", (slot,)).fetchone()
     drv = current_driver(db)
-    recipient = owner[0] if owner and not drv and not a.full_brief else None
-    dependencies = ready_dependencies(db, a.id, brief=a.brief, recipient=recipient)
+    dependencies = ready_dependencies(db, a.id, brief=a.brief or (bool(owner) and not a.full_brief))
     require(all(d["state"] == "accepted" for d in dependencies), "prerequisite awaits acceptance")
     active = db.execute("SELECT id,role FROM tasks WHERE state IN ('reserved','working')").fetchall()
     scans = initiative["scan_ids"](db)
@@ -358,9 +375,7 @@ def dispatch(db, p, t, a, root):
     result = {"operation": "send_message_to_thread" if owner else "create_thread",
             "threadId": owner[0] if owner else None, "model": model,
             "thinking": thinking,
-            "brief": {"project": str(root), "id": a.id, "ticket": ticket, "goal": p["goal"], "role": t["role"],
-                      "task": t["title"], "scope": t["scope"], "acceptance": t["criterion"], "hours": t["hours"],
-                      "prerequisites": dependencies, "feedback": t["review"]}}
+            "brief": card_brief(root, p, t, ticket, dependencies)}
     if a.reply_language:
         result["brief"]["reply_language"] = a.reply_language
     if a.id in scans:
@@ -384,11 +399,12 @@ def dispatch(db, p, t, a, root):
                   "thinking": thinking, "brief": result["brief"]}
         if a.reply_language:
             result["command"].extend(["--reply-language", a.reply_language])
+        if a.full_brief:
+            result["command"].append("--full-brief")
     return result
 
 
 def show_card(db, project, task_id, actor, brief=False):
-    require(actor, "missing CODEX_THREAD_ID")
     task = db.execute("SELECT * FROM tasks WHERE id=?", (task_id,)).fetchone()
     require(task, "unknown task")
     card = dict(task)
@@ -405,8 +421,8 @@ def show_card(db, project, task_id, actor, brief=False):
             card["revision"] = row[0] if row else None
         return dict(card, thread=thread)
     if organized:
-        row = db.execute("SELECT revision FROM submissions WHERE task=?", (task_id,)).fetchone()
-        card.update(revision=row[0] if row else None, resources=[r[0] for r in db.execute(
+        row = db.execute("SELECT revision,artifact FROM submissions WHERE task=?", (task_id,)).fetchone()
+        card.update(revision=row[0] if row else None, artifact=row[1] if row else None, resources=[r[0] for r in db.execute(
             "SELECT name FROM resources WHERE task=? ORDER BY name", (task_id,))])
     if actor != project["lead"]:
         card.pop("ticket")
@@ -540,8 +556,11 @@ def operate(db, root, a, actor):
             return {"operation":"wait","threadId":owner[0]}
         model, thinking = models["route"](db, p, root, task, task["tier"], a.work_type, a.stage,
                                          checkpoint=True, desktop=current_driver(db) is None)
+        dependencies = ready_dependencies(db, a.id, brief=True)
+        require(all(d["state"] == "accepted" for d in dependencies), "prerequisite awaits acceptance")
         return {"operation":"send_message_to_thread","threadId":owner[0],"model":model,
-                "thinking":thinking,"task":a.id,"stage":a.stage}
+                "thinking":thinking,"task":a.id,"stage":a.stage,
+                "brief":card_brief(root, p, task, task["ticket"], dependencies)}
     if a.cmd == "bind":
         require(task["slot"] and task["ticket"] == a.ticket and task["state"] in
                 ("reserved", "working", "review", "accepted"), "invalid dispatch ticket")

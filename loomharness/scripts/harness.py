@@ -379,12 +379,13 @@ def history_notice(db, root, session, client, usage):
     return None
 
 
-def record_feedback(root, session, turn, prompt):
+def record_feedback(root, session, turn, prompt, message_id=None):
     try:
         feedback = hk.load("feedback")
         with workflow_store(root) as state, state:
             feedback["schema"](state)
-            return feedback["capture"](state, session, prompt, turn=turn)
+            source = f"event:{message_id}" if isinstance(message_id, str) and message_id else None
+            return feedback["capture"](state, session, prompt, turn=turn, source=source)
     except (OSError, sqlite3.Error):
         return False
 
@@ -405,12 +406,13 @@ def feedback_needs_review(root, session, *, turn=None, transcript=None, use_inde
                     feedback["sync_rollout"](state, session, Path(transcript) if transcript else None)
                 elif not state.execute("SELECT 1 FROM sqlite_master WHERE name='owner_feedback'").fetchone():
                     return False
-                return feedback["stop_needs_review"](state, session, turn)
+                proof = hk.load("evidence")["Evidence"](root)
+                return feedback["stop_needs_review"](state, session, turn, proof)
     except (OSError, ValueError, sqlite3.Error):
         return False
 
 
-def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None, turn=""):
+def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None, turn="", message_id=None):
     name = "UserPromptSubmit"
     answer = " ".join(prompt.casefold().split()).rstrip(".!")
     # A bare yes/no is eligible only directly after our own question in this chat.
@@ -438,7 +440,7 @@ def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None, turn=
         hint = session_hint(db, root, session, source=name, only_if_new=True) if enabled else None
         db.commit()
         parts = [hint] if hint else []
-        if enabled and record_feedback(root, session, turn, prompt):
+        if enabled and record_feedback(root, session, turn, prompt, message_id):
             parts.append("For this broad audit, cover the normal case, boundaries, alternate paths and recovery. "
                          "Record evidence or explain inapplicability with notes review before notes check.")
         if usage and enabled and not (root / "AGENT_STOP").exists():
@@ -700,7 +702,7 @@ def on_event(db, event):
     if name == "UserPromptSubmit" and session:
         return prompt_submitted(db, cwd, session, event.get("prompt", ""),
                                 client=event.get("client"), usage=event.get("context_usage"),
-                                turn=event.get("turn_id") or "")
+                                turn=event.get("turn_id") or "", message_id=event.get("message_id"))
     root, enabled = project_choice(db, cwd)
     if enabled is None:
         if name == "SessionStart":
@@ -1078,7 +1080,7 @@ def main():
         if not enabled:
             raise ValueError("Enable LoomHarness for this project before tracking feedback.")
         with workflow_store(root) as state, state:
-            result = feedback["run"](state, args)
+            result = feedback["run"](state, args, root)
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         if args.action == "check" and result["state"] != "ready":
             sys.exit(1)
