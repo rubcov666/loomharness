@@ -163,7 +163,7 @@ def route_assignment(db, root, kind, assignment, args):
     record_route(db, ticket, f"role/{role}", model, thinking, reuse)
     if reuse:
         if kind == "dispatch" and not args.full_brief and not args.brief:
-            brief["prerequisites"] = [{"id": dep["id"], "state": dep["state"]} for dep in brief["prerequisites"]]
+            brief["prerequisites"] = team["compact_dependencies"](brief["prerequisites"])
         return dict(assignment, operation="send_input", threadId=reuse, process=role, roleLabel=role.replace("_", " ").title())
     return dict(assignment, operation="spawn_agent", threadId=None, process=role,
                 taskName=role, roleLabel=role.replace("_", " ").title())

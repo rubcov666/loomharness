@@ -28,6 +28,7 @@ DIAGNOSTIC = re.compile(
     r"\b(?:fail(?:ed|ure|ures)?|error(?:s)?|fatal|panic|skip(?:ped)?|xfail|xpass|"
     r"warning(?:s)?|traceback|cancelled|timed out|no tests|ran 0 tests)\b|\w+(?:Error|Exception):", re.I
 )
+FATAL = re.compile(r"\b(?:fatal|panic)\b", re.I)
 CLIXML_DOC = re.compile(r"<Objs(?=[\s>])[^\r\n]*?</Objs>")
 PS_NS = "{http://schemas.microsoft.com/powershell/2004/04}"
 
@@ -71,24 +72,29 @@ def compact_powershell(line):
 
 
 def first_diagnostic(path):
-    """Return one bounded diagnostic from the start or end of a failed command log."""
+    """Return the first fatal diagnostic, or the first other diagnostic."""
+    fallback = diagnostic = None
     try:
         with path.open("rb") as stream:
-            sample = stream.read(4096)
-            if stream.seek(0, os.SEEK_END) > 4096:
-                stream.seek(max(4096, stream.tell() - 4096))
-                sample += b"\n" + stream.read(4096)
+            for raw in stream:
+                # Once a fallback is known, decode only potential fatal lines.
+                if diagnostic:
+                    lowered = raw.lower()
+                    if b"fatal" not in lowered and b"panic" not in lowered and b"\x1b" not in raw:
+                        continue
+                line = ANSI.sub("", compact_powershell(raw.decode("utf-8-sig", "replace"))).strip()
+                if not line:
+                    continue
+                if match := FATAL.search(line):
+                    start = 0 if match.end() <= 240 else max(0, match.start() - 24)
+                    return line[start:start + 240]
+                if not diagnostic and DIAGNOSTIC.search(line):
+                    diagnostic = line[:240]
+                if fallback is None:
+                    fallback = line[:240]
     except OSError:
         return None
-    lines = (ANSI.sub("", compact_powershell(line)).strip()
-             for line in sample.decode("utf-8-sig", "replace").splitlines())
-    fallback = None
-    for line in filter(None, lines):
-        if DIAGNOSTIC.search(line):
-            return line[:240]
-        if fallback is None:
-            fallback = line[:240]
-    return fallback
+    return diagnostic or fallback
 
 
 def capture(args):
@@ -102,11 +108,11 @@ def capture(args):
         result = subprocess.run(command[1:], stdout=logfile, stderr=subprocess.STDOUT)
     status = result.returncode if result.returncode >= 0 else 128 - result.returncode
     passed = steps = total = relevant = 0
-    detail, priority = [], []
+    detail, fatal, priority = [], [], []
     tail = deque(maxlen=3)
     clipped = False
     first_omitted = None
-    # Two bounded lists preserve early unfamiliar text and late diagnostics.
+    # Bounded lists preserve early unfamiliar text and prioritize late fatal diagnostics.
     with path.open("r", encoding="utf-8-sig", errors="backslashreplace") as logfile:
         for raw, copies in groupby(logfile):
             first = total + 1
@@ -124,7 +130,9 @@ def capture(args):
                 steps += count
                 continue
             relevant += count
-            item = (first, total, line[:420])
+            match = FATAL.search(line)
+            start = max(0, match.start() - 24) if match and match.end() > 420 else 0
+            item = (first, total, line[start:start + 420], bool(match))
             tail.append(item)
             if len(line) > 420:
                 clipped = True
@@ -132,7 +140,9 @@ def capture(args):
                     first_omitted = first
             if len(detail) < 14:
                 detail.append(item)
-            elif DIAGNOSTIC.search(line) and len(priority) < 14:
+            elif match and len(fatal) < 14:
+                fatal.append(item)
+            elif not match and DIAGNOSTIC.search(line) and len(priority) < 14:
                 priority.append(item)
             elif first_omitted is None:
                 first_omitted = first
@@ -140,22 +150,28 @@ def capture(args):
     if steps:
         counts += f" | build steps={steps}"
     print(f"exit={result.returncode} | lines={total}{counts}")
-    shown = sorted(set(detail + priority + list(tail)))
-    represented = sum(last - first + 1 for first, last, _ in shown)
+    ranked = fatal + priority
+    shown = sorted(set(detail + ranked[:14] + list(tail)), key=lambda row: (not row[3], row[0]))
+    shown_offsets = {row[0] for row in shown}
+    omitted = [row[0] for row in ranked[14:] if row[0] not in shown_offsets]
+    if first_omitted is not None:
+        omitted.append(first_omitted)
+    represented = sum(last - first + 1 for first, last, _, _ in shown)
     incomplete = represented < relevant or clipped
     if incomplete and path.stat().st_size <= 4096:
         # A second model turn can cost more than a complete short log.
         print("Full output:")
         with path.open(encoding="utf-8-sig", errors="backslashreplace") as logfile:
-            print(ANSI.sub("", "".join(compact_powershell(line) for line in logfile)).rstrip("\n"))
+            lines = [ANSI.sub("", compact_powershell(line)).rstrip("\r\n") for line in logfile]
+            print("\n".join(sorted((line for line in lines if line), key=lambda line: not FATAL.search(line))))
         return status
-    for first, last, line in shown:
+    for first, last, line, _ in shown:
         location = str(first) if first == last else f"{first}-{last}"
         print(f"{location}: {line}")
     if incomplete:
         print(f"REVIEW: output shortened by line count or length. "
               f"Showing {represented} of {relevant} detail lines. "
-              f"Read the full log from line {first_omitted}.")
+              f"Read the full log from line {min(omitted)}.")
     if total == 0:
         print("REVIEW: empty log. Check the resulting artifact.")
     elif not (relevant or passed or steps):

@@ -137,10 +137,12 @@ def main():
              actor=reviewer)
 
         promotion = project / "promotion.json"
+        stage_check = project / "stage-check.txt"
+        stage_check.write_text("Navigation passed on staging\n", encoding="utf-8")
         promotion.write_text(json.dumps({
             "target": "production fixture", "revision": first_revision,
             "staged": ["navigation", "style"],
-            "include": {"navigation": {"revision": first_revision, "status": "passed", "evidence": "staging check"}},
+            "include": {"navigation": {"revision": first_revision, "status": "passed", "evidence": stage_check.name}},
             "defer": {"style": "separate release"},
         }), encoding="utf-8")
         release = call("delivery", first, "--revision", first_revision, "--target", "production fixture",
@@ -154,10 +156,14 @@ def main():
         finish = ("delivered", delivery["job"], delivery["ticket"], "confirmed at target", "--revision", first_revision)
         call(*finish, actor=publisher, error="needs --live-evidence")
         live = project / "live.json"
+        runtime = project / "runtime.txt"
+        runtime.write_text(f"Running revision {first_revision}\nNavigation passed\nStyle unchanged\n", encoding="utf-8")
         live.write_text(json.dumps({
-            "target": "production fixture", "revision": first_revision, "revision_evidence": "running digest",
-            "checks": {"navigation": {"status": "passed", "evidence": "live check"},
-                       "style": {"status": "unchanged", "evidence": "installed style matches baseline"}},
+            "target": "production fixture", "revision": first_revision, "revision_evidence": runtime.name,
+            "checks": {"navigation": {"status": "passed", "evidence": {
+                           "path": runtime.name, "line": 2, "contains": "Navigation passed"}},
+                       "style": {"status": "unchanged", "evidence": {
+                           "path": runtime.name, "line": 3, "contains": "Style unchanged"}}},
         }), encoding="utf-8")
         assert call(*finish, "--live-evidence", live.name, actor=publisher)["state"] == "done"
         assert call(*finish, actor=publisher)["state"] == "done"
@@ -181,6 +187,17 @@ def main():
         assert verdict["state"] == "mixed"
         assert call("show", related[0], "--brief")["state"] == "accepted"
         assert call("show", related[1], "--brief")["state"] == "open"
+        dependent = call("add", "--role", "docs", "--title", "Document navigation", "--scope", "navigation.md",
+                         "--criterion", "Matches accepted navigation", "--resource", "docs", "--hours", "0.5",
+                         "--after", first)["id"]
+        reuse = call("dispatch", dependent, "--agent-role", "designer", "--available", designer)
+        assert reuse["operation"] == "send_input" and reuse["threadId"] == designer
+        brief = reuse["brief"]
+        assert brief["scope"] == "navigation.md" and brief["acceptance"] == "Matches accepted navigation"
+        dependency = brief["prerequisites"][0]
+        assert dependency["id"] == first and dependency["revision"] == first_revision
+        assert (project / dependency["artifact"]).is_file() and dependency["evidence"] and dependency["review"]
+        call("release", dependent, "Dependency brief checked")
         custom = card("docs", "localization")
         specialist = call("dispatch", custom, "--available", "none")
         assert specialist["taskName"] == "localization"

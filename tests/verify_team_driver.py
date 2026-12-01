@@ -35,7 +35,7 @@ def driver(env, *args, ok=True):
 
 def team(env, project, actor, *args, ok=True):
     proc = subprocess.run([sys.executable, "-I", "-X", "utf8", str(SCRIPTS / "team.py"),
-                           "--project", str(project), *map(str, args)],
+                           "--project", str(project), "--actor", actor, *map(str, args)],
                           capture_output=True, encoding="utf8", env=env, timeout=30)
     if ok:
         assert proc.returncode == 0, proc.stderr
@@ -66,8 +66,16 @@ with tempfile.TemporaryDirectory() as folder:
 
     team(env, root, "lead", "init", "--goal", "Ship it", "--simple-model", "m1",
          "--strong-model", "m2", "--hours-per-role", "1")
+    prerequisite = team(env, root, "lead", "add", "--role", "analyst", "--title", "Record import baseline",
+                        "--scope", "read source", "--criterion", "baseline captured", "--hours", "0.5")["id"]
+    key = team(env, root, "lead", "dispatch", prerequisite)["brief"]["ticket"]
+    team(env, root, "analyst", "claim", prerequisite, key)
+    team(env, root, "analyst", "submit", prerequisite, key, "Found a legacy CSV header. " + "x" * 380
+         + " Detailed parsing notes.")
+    team(env, root, "lead", "accept", prerequisite, "Compared with the source file")
     task_id = team(env, root, "lead", "add", "--role", "dev", "--title", "Fix import",
-                   "--scope", "a.txt", "--criterion", "tests pass", "--hours", "0.5")["id"]
+                   "--scope", "a.txt", "--criterion", "tests pass", "--hours", "0.5",
+                   "--after", prerequisite)["id"]
 
     # Desktop is the default driver. Exercise selecting and resetting it.
     assert team(env, root, "lead", "driver", "show")["driver"] == "desktop"
@@ -113,6 +121,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert report["usage"]["cost_usd"] == 0.01
     text = Path(report["log"]).read_text(encoding="utf8")
     assert "Fix import" in text and "PROMPT_WAS:" in text and "tests pass" in text
+    assert "Found a legacy CSV header" in text and "Compared with the source file" in text
+    assert "Detailed parsing notes" not in text and "To load a dependency in full" in text
     assert "User-facing output language: ru." in text
     assert "Reproduce through the normal entry point." in text
     assert "options and a recommendation before dependent edits" in text

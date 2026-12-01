@@ -36,14 +36,15 @@ For an existing build script, pass `--path-file` pointing to a fresh file for th
 
 Enabled prompt hooks record the user's text locally. Codex can recover messages added mid-turn from its local rollout at the next note check or supported stop event. It reads only the new bytes after the first pass. For clients without a prompt callback, use `harness.py notes add - --source MESSAGE_ID` and supply the actual user text on stdin. Set `LOOMHARNESS_SESSION_ID` or pass `notes --session ID` if the host does not supply a chat ID.
 
-Use `harness.py notes list` for newly recorded notes, `notes show ID` for the full text or saved review, and `notes list --all --after ID` for history. Read a full note if its preview omits a detail. Keep closed notes out of routine prompts. List each distinct requirement, even when the user sent several in one message. Use `notes review FILE` or `notes review -` to save a batch. For a conversation-only message with no new requirement, record a `dismissed` reason.
+Use `harness.py notes list` for newly recorded or partially reviewed notes, `notes show ID` for the full text, numbered parts and saved review, and `notes list --all --after ID` for history. Review each part. When a part contains multiple requirements, give each its own stable `key`. Use `notes review FILE` or `notes review -` to save or update items in a batch. Use `context` with a reason for a part that carries no requirement, or `dismissed` for a single-part conversation-only message.
 
 ```json
 [{"id":7,"items":[
-  {"request":"Show equipment stats before payment","status":"open","evidence":"Verified on staging only"},
-  {"request":"Confirm the auction buys the exact lot","status":"verified","evidence":"Running revision and lot receipt"}]}]
+  {"part":1,"request":"Show equipment stats before payment","status":"open","evidence":"Verified on staging only"},
+  {"part":2,"request":"Confirm the auction buys the exact lot","status":"verified",
+   "evidence":{"path":"logs/live-check.txt","line":12,"contains":"expected lot purchased"}}]}]
 ```
 
 In a broad audit, add `audit` to the review with `normal`, `boundary`, `alternatives` and `recovery` keys. Give each a status and evidence. Use `verified` for checked behavior, `open` for an evidence gap, and `na` with a reason where an edge cannot occur. Check empty or partial state, acceptance thresholds, alternate actors and routes, retries after partial effects, and races when relevant. One successful normal case leaves the other audit areas unresolved.
 
-Run `notes check ID [ID ...]` before closing a task, or omit IDs when closing the full scope. A check with pending, open or deferred notes exits nonzero. Report those gaps explicitly and keep their records for the next turn. Checking installed behavior and staged behavior requires evidence for the corresponding environment.
+For `verified`, use an existing local file or a reference with `path` and optional `line`, `contains` or `sha256`. Cite the narrowest proof that supports the result, using evidence from the environment under review. Run `notes check ID [ID ...]` before closing a task, or omit IDs when closing the full scope. Pending, uncovered, open or deferred items and invalid evidence make the check exit nonzero. Report the gaps and keep their records for the next turn.

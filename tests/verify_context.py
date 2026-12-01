@@ -54,8 +54,8 @@ def verify_run(cwd):
         assert all(s in summary for s in signals), (label, summary)
     repeated = capture(cwd, "repeat.log", b"polling\n" * 600 + b"warning: retry\n" * 20
                        + b"FATAL: storage closed\n" + b"polling\n" * 40, 4)
-    assert repeated.splitlines()[1:] == ["1-600: polling", "601-620: warning: retry",
-                                        "621: FATAL: storage closed", "622-661: polling"], repeated
+    assert repeated.splitlines()[1:] == ["621: FATAL: storage closed", "1-600: polling",
+                                        "601-620: warning: retry", "622-661: polling"], repeated
     common = b"x" * 500
     clipped = capture(cwd, "different.log", (common + b"A\n") * 10 + (common + b"B\n") * 10)
     assert "1-10:" in clipped and "11-20:" in clipped and "REVIEW" in clipped, clipped
@@ -79,6 +79,11 @@ def verify_run(cwd):
     noise = b"".join(f"phase {i} ".encode() + b"x" * 100 + b"\n" for i in range(40))
     overflow = capture(cwd, "overflow.log", noise + b"FATAL: storage closed\n" + b"error!!\n" * 40, 4)
     assert "41: FATAL: storage closed" in overflow and "REVIEW" in overflow and "15" in overflow
+    warnings = b"".join(f"warning: retry {i}\n".encode() for i in range(30))
+    late = capture(cwd, "late-fatal.log", noise + warnings + b"x" * 500 + b" FATAL: storage closed\n" + noise, 4)
+    assert "FATAL: storage closed" in late.splitlines()[1] and "warning: retry" in late
+    short_fatal = capture(cwd, "short-with-fatal.log", warnings + b"FATAL: storage closed\n" + warnings, 4)
+    assert short_fatal.index("FATAL: storage closed") < short_fatal.index("warning: retry")
     again = invoke(cwd, "run", "--log", "ok.log", "--", sys.executable, "-c", "raise SystemExit(9)")
     assert again.returncode != 0 and (cwd / "ok.log").read_bytes().endswith(b"Ran 100 tests\nOK\n")
     (cwd / "test_ledger.py").write_text(
@@ -183,7 +188,7 @@ def verify_generic(cwd):
 def verify_background(cwd):
     program = ("import pathlib,sys,time; time.sleep(0.35); "
                "p=pathlib.Path('count'); p.write_text((p.read_text() if p.exists() else '')+'1'); "
-               "print('ERROR: expected diagnostic'); sys.exit(7)")
+               "print('warning: upstream retry'); print('x' * 500 + ' FATAL: database unavailable'); sys.exit(7)")
     argv = ("start", "--id", "sample", "--revision", "rev-1", "--", sys.executable, "-c", program)
     with ThreadPoolExecutor(max_workers=2) as pool:
         calls = [pool.submit(invoke, cwd, *argv) for _ in range(2)]
@@ -194,9 +199,10 @@ def verify_background(cwd):
     observed = invoke(cwd, "wait", "sample", "--seconds", "8")
     result = json.loads(observed.stdout)
     assert observed.returncode == 7 and result["state"] == "failed" and result["exit_code"] == 7
-    assert result["revision"] == "rev-1" and result["error"] == "ERROR: expected diagnostic"
+    assert result["revision"] == "rev-1" and "FATAL: database unavailable" in result["error"]
     assert (cwd / "count").read_text() == "1"
-    assert Path(result["log"]).read_text().strip() == "ERROR: expected diagnostic"
+    assert Path(result["log"]).read_text().splitlines() == [
+        "warning: upstream retry", "x" * 500 + " FATAL: database unavailable"]
     assert json.loads(invoke(cwd, "status", "sample").stdout) == result
     request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
         "name": "harness_run_watch", "arguments": {"project": str(cwd), "run_id": "sample", "wait_seconds": 1}}}

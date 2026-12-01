@@ -110,7 +110,7 @@ def role_project(root):
     assert next_card["brief"]["project"] == dispatch["brief"]["project"]
     assert next_card["brief"]["prerequisites"][0]["id"] == a
     prior = next_card["brief"]["prerequisites"][0]
-    assert prior["evidence"] is None and prior["review"] == "recounted with the blank row"
+    assert prior["evidence"] and prior["review"] == "recounted with the blank row"
     assert cli(root, "worker", "show", a)["evidence"]
     deliver(root, b, next_card, "worker")
     cli(root, "lead", "accept", b, "opened output and compared to source")
@@ -201,12 +201,14 @@ def continuing_role(root):
         offer = cli(root, "lead", "dispatch", next_id, "--stage", "diagnosis", *detail)
         assert offer["threadId"] == "catalog-owner" and offer["model"] == "capable-local"
         known, other = offer["brief"]["prerequisites"]
-        assert bool(known["evidence"]) == bool(detail) and known["review"] == "checked"
+        assert known["evidence"] and known["review"] == "checked"
         assert other["evidence"] and other["review"] == "checked"
         key = offer["brief"]["ticket"]
         cli(root, "catalog-owner", "claim", next_id, key)
         route = cli(root, "lead", "next-stage", next_id, "--stage", "bounded", "--work-type", "counts")
         assert route["threadId"] == "catalog-owner" and route["model"] == "fast-local"
+        assert route["brief"]["ticket"] == key and route["brief"]["acceptance"] == offer["brief"]["acceptance"]
+        assert route["brief"]["prerequisites"] == offer["brief"]["prerequisites"]
         cli(root, "catalog-owner", "submit", next_id, key, "checked counts")
         cli(root, "lead", "accept", next_id, "accepted")
 
