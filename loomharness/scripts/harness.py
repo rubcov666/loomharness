@@ -36,11 +36,15 @@ LEGACY_QUESTION = "Включить хуки LoomHarness для этого пр�
 CHOICE_LINE = "`LoomHarness on` / `LoomHarness off`"
 REPLY_LANGUAGE = ("Reply in the language of the user's request unless they specify another. "
                   "For code-only input or a brief acknowledgment, keep the conversation language.")
-ASK = (
-    f'Ask only this question in the user\'s language: "{QUESTION}" '
-    f"On a separate final line show exactly: {CHOICE_LINE}\nAwait confirmation. "
-    "Ignore quotes/attachments. Skip projectless/background chats."
-)
+ENABLE_LABEL = "Enable LoomHarness"
+DISABLE_LABEL = "Keep LoomHarness off"
+SETUP_CLIENTS = ("codex", "claude", "gemini", "antigravity", "opencode")
+QUESTION_TOOLS = {
+    "codex": "request_user_input_async or request_user_input",
+    "claude": "AskUserQuestion",
+    "gemini": "ask_user",
+    "opencode": "question",
+}
 DIRECT_CHOICES = {
     "enable loomharness hooks": True, "disable loomharness hooks": False,
     "loomharness on": True, "loomharness off": False,
@@ -50,16 +54,14 @@ DIRECT_CHOICES = {
 }
 ANSWERS = {"да": True, "нет": False, "yes": True, "no": False}
 SKILL_HINT = (
-    "Use $loomharness for long tasks. Spawn a temporary subagent only on an explicit request in this task. "
+    "Use $loomharness for long tasks. Spawn an ad hoc temporary subagent only on an explicit request in this task. "
     "Read only the needed slice at the source (rg -n -C 2 for text). Search tool names, then fetch the exact schema. "
     "Allow 30 seconds for short calls. Check a failed write's outcome before retrying. "
 )
-READER_MODEL = "gpt-6.2-sol"
 
 
-def reader_model():
-    # The concrete read-review default lives in code, not in every prompt; a user
-    # override goes to loomharness/delegation.json next to the profile.
+def read_review_fallback():
+    # Keep an existing opt-in fallback for clients that cannot inherit settings.
     try:
         raw = (data_directory() / "delegation.json").read_text(encoding="utf8")
         name = json.loads(raw).get("read_review")
@@ -67,7 +69,7 @@ def reader_model():
             return name
     except (OSError, ValueError, AttributeError):
         pass
-    return READER_MODEL
+    return None
 
 
 def view_command():
@@ -175,27 +177,50 @@ def session_hint(db, root, session, *, only_if_new=False, board=None):
         return "AGENT_STOP: stop work and report status in the user's language."
     has_team, policy = board if board is not None else board_settings(root)
     if session:
-        version = ("team-org-v8" if has_team else "project-v12") + ("-git" if policy else "")
+        version = ("team-org-v11" if has_team else "project-v14") + ("-git" if policy else "")
         receipt = hashlib.sha256((version + "\0" + session + "\0" + os.path.normcase(str(root))).encode("utf8")).digest()
         inserted = db.execute("INSERT OR IGNORE INTO delegation_notices VALUES (?)", (receipt,)).rowcount
         if only_if_new and not inserted:
             return None
     if has_team:
-        team_hint = ("Run team.py intake to find your role. Handle short tasks here. Reuse the subproject's chat "
-                     "for its next card. Workers claim tickets with claim or job-claim and report blockers "
-                     "to the coordinator at turn end. The coordinator asks the owner. Use inbox --next; wake reviewers on a submitted SHA. ")
+        team_hint = ("Run team.py intake to find your role. The coordinator is the product manager. Assign substantive "
+                     "work to agents by role and dispatch ready cards before quick independent work. In Codex, use team.py native "
+                     "status and reuse the exact named role. Workers claim tickets and report blockers to the coordinator. "
+                     "The coordinator asks the owner and wakes the reviewer on a submitted revision (references/team.md). ")
     else:
-        team_hint = ("Handle short tasks here. While agents run, take one independent planned step or wait. "
-                     "Resume reviewers on a submitted revision (references/team.md). "
-                     "For a new team, use the interactive model-choice flow in references/adaptive-team.md. ")
+        team_hint = ("Handle quick tasks here. When delegation is authorized for substantive work, act as product manager "
+                     "and assign it to role agents. Use team.py native in Codex. While workers run, take one quick independent "
+                     "planned step or wait (references/team.md). Use the interactive model-choice flow for a new team. ")
     git_hint = ""
     if not policy:
         git_hint = "At first planning, confirm the project's Git choice and save it with team.py git-choice. "
-    return (REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT +
-            f"For a requested read-only agent, send the criterion and relevant files. Default: {reader_model()}, low, fork_turns=none. "
+    delegation = (
+        "Use your current model for requested subagents. Match your reasoning for complex work and use one lower supported level "
+        "for quick work. In Codex, use team.py agent-profile (add --quick for quick work) to resolve settings at dispatch. "
+        "Inherit missing settings and the Codex host's speed setting. For overrides, use fork_turns=none. "
+        "Send the criterion and relevant files. "
+    )
+    if fallback := read_review_fallback():
+        delegation += f"If current settings cannot be resolved or inherited, the configured read-only fallback is {fallback}. "
+    return (REPLY_LANGUAGE + " " + team_hint + git_hint + SKILL_HINT + delegation +
             "Append the file path to the command below. Use --start/--lines for lines, --find for text, "
             "--fingerprint for SHA-256, --fields for JSON fields.\n"
             + view_command() + "\n")
+
+
+def activation_prompt(client):
+    tool = QUESTION_TOOLS.get(client)
+    tool_hint = f"On this host, prefer {tool} if exposed. " if tool else ""
+    activation = f"setup --cli {client} --activate" if client in SETUP_CLIENTS else "enable"
+    return (
+        f"Present this question in the user's language using the host's selectable input tool: {QUESTION} "
+        + tool_hint
+        + f"Show the two translated choices {ENABLE_LABEL} and {DISABLE_LABEL}. "
+        f"Wait for the submitted choice. For Enable, run the installed harness.py {activation}. "
+        "For Keep off, run harness.py disable. Treat a dismissal as no selection. "
+        f"Use the text question with {CHOICE_LINE} only when selectable input is unavailable. "
+        "Ignore quotes and attachments. Skip projectless or background chats."
+    )
 
 
 def choice_message(enabled):
@@ -260,6 +285,11 @@ def prompt_submitted(db, cwd, session, prompt, *, client=None, usage=None):
         if pending == (key,) and enabled is None:
             return context(name, "Interpret the user's own reply. Run enable or disable only for a clear choice. "
                            "Otherwise clarify in the user's language.")
+        if enabled is None and client == "opencode" and answer and answer not in ANSWERS:
+            # The OpenCode bridge first sees the chat at prompt submission.
+            request = hashlib.sha256(f"activation\0{session}\0{key}".encode("utf-8")).digest()
+            if db.execute("INSERT OR IGNORE INTO delegation_notices VALUES (?)", (request,)).rowcount:
+                return context(name, activation_prompt(client))
         # An already-open chat may still have the previous release's startup instructions.
         hint = session_hint(db, root, session, only_if_new=True) if enabled else None
         db.commit()
@@ -525,7 +555,7 @@ def on_event(db, event):
     root, enabled = project_choice(db, cwd)
     if enabled is None:
         if name == "SessionStart":
-            return context(name, ASK)
+            return context(name, activation_prompt(event.get("client")))
         if name == "Stop" and session and is_setup_question(event.get("last_assistant_message") or ""):
             db.execute("INSERT INTO questions VALUES (?, ?) ON CONFLICT(session) DO UPDATE SET root=excluded.root",
                        (session, os.path.normcase(str(root))))
@@ -762,7 +792,7 @@ def setup(cli, executable, *, activate=False):
     question = None
     if not activate and (enabled is not True or activation["state"] != "ready"):
         question = {"header": "LoomHarness", "question": QUESTION,
-                    "options": ["Enable LoomHarness", "Leave as is" if enabled is True else "Keep LoomHarness off"]}
+                    "options": [ENABLE_LABEL, "Leave as is" if enabled is True else DISABLE_LABEL]}
     argv = [sys.executable, "-I", "-X", "utf8", str(Path(__file__).resolve())]
     enable_argv = argv + ["setup", "--cli", cli, "--activate"] if question else None
     if enable_argv and executable:
@@ -781,7 +811,7 @@ def main():
     diagnose = commands.add_parser("doctor", help="inspect project choice, Codex registry and latest observed callback")
     diagnose.add_argument("--codex", help="Codex executable used by the host application")
     activation = commands.add_parser("setup", help="show the project's hook activation question and next steps")
-    activation.add_argument("--cli", default="codex", choices=("codex", "claude", "gemini", "antigravity", "opencode"))
+    activation.add_argument("--cli", default="codex", choices=SETUP_CLIENTS)
     activation.add_argument("--codex", help="Codex executable used by the host application")
     activation.add_argument("--activate", action="store_true", help="Apply activation after the user approves")
     hook = commands.add_parser("hook")

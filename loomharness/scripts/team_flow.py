@@ -308,7 +308,7 @@ def assign(db, p, root, a):
     if ref:
         brief["revision"] = ref
     strong = kind == "review" or (action == "publish" and effects != "handoff")
-    model, thinking = model_policy["assignment"](db,p,"reviewer" if strong else "worker")
+    model, thinking = model_policy["assignment"](db, p, "reviewer" if strong else "worker", quick=not strong)
     return {"operation": "send_message_to_thread" if owner else "create_thread",
             "threadId": owner[0] if owner else None, "model": model,
             "thinking": thinking, "brief": brief}
@@ -383,7 +383,8 @@ def service(db, p, root, a, actor):
         return job_info(db, job, lead)
     if a.cmd == "review-side":
         check(lead and job["kind"]=="review" and job["state"]=="active","active review and coordinator required")
-        return queue["side"](db,a,*model_policy["assignment"](db,p,"reviewer"))
+        _, native = queue["review_owner"](db, a.id)
+        return queue["side"](db, a, *model_policy["assignment"](db, p, "reviewer", quick=not native))
     if a.cmd == "job-cancel":
         check(lead and job["state"] in ("offered","active"), "only the coordinator can reconcile an outstanding job")
         run = queue["current"](db,a.id)

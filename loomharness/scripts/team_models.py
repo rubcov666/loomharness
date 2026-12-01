@@ -34,7 +34,9 @@ def read(path):
 
 def fast_model(root, db=None):
     if db is not None and (policy := model_policy["read"](db)):
-        return policy["routine"]["model"] if policy.get("routine") else None
+        if policy.get("client") != "codex" and policy.get("routine"):
+            return policy["routine"]["model"]
+        return None
     path = root / ".codex/harness-models.json"
     if path.is_file():
         config = read(path)
@@ -245,18 +247,19 @@ def score(path, root, a, actor):
     return report
 
 
-def route(db, p, root, task, tier, work_type, stage, *, checkpoint=False):
+def route(db, p, root, task, tier, work_type, stage, *, checkpoint=False, desktop=True):
     db.execute("""CREATE TABLE IF NOT EXISTS model_routes(task INTEGER PRIMARY KEY REFERENCES tasks,
                work_type TEXT, stage TEXT, model TEXT, trial INTEGER)""")
     previous = db.execute("SELECT work_type,trial FROM model_routes WHERE task=?", (task["id"],)).fetchone()
     kind = work_type or (previous[0] if previous else None)
     stage = stage or {"routine": "bounded", "strong": "diagnosis", "simple": "standard"}[tier]
     check(stage != "waiting", "waiting does not dispatch a worker")
-    model, effort = model_policy["assignment"](db,p,"worker")
+    strong = stage == "diagnosis" or task["returns"] >= 2
+    policy = model_policy["read"](db)
+    profile = model_policy["preferred_assignment"](p, policy, quick=not strong, desktop=desktop)
+    model, effort = profile or model_policy["configured_assignment"](p, policy, "reviewer" if strong else "worker")
     trial = None
-    if stage == "diagnosis" or task["returns"] >= 2:
-        model, effort = model_policy["assignment"](db,p,"reviewer")
-    elif stage == "bounded" and not task["returns"]:
+    if profile is None and not strong and stage == "bounded" and not task["returns"]:
         candidate = fast_model(root, db)
         row = None
         if candidate and kind and table(db, "model_trials"):

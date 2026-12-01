@@ -28,8 +28,24 @@ def verify(root):
         return cli(root, actor, "model-choice", "--lang", "ru", "--catalog", catalogue, *args, fail=fail)
 
     write(rows)
+    team = runpy.run_path(str(SCRIPTS / "team.py"))
+    parser = team["build_parser"]()
+    models = {row["id"]: row for row in rows}
+    preview_codex = team["model_policy"]["profiles"]
+    codex_menu = preview_codex(parser.parse_args(["model-choice", "--codex"]), None, models)
+    assert all("fast" not in option["description"].casefold() for option in codex_menu["options"])
+    codex = parser.parse_args(["model-choice", "--codex", "--preset", "balanced"])
+    codex_profile = preview_codex(codex, None, models)["policy"]
+    assert codex_profile["client"] == "codex" and codex_profile["routine"] is None
+    codex.routine = "routine"
+    try:
+        preview_codex(codex, None, models)
+    except ValueError as error:
+        assert "host speed setting" in str(error)
+    else:
+        raise AssertionError("Codex offered a routine model override")
     menu = choice()
-    assert menu["status"] == "choose-preset" and menu["recommended"] == "balanced"
+    assert menu["status"] == "choose-preset" and menu["recommended"] == "current"
     assert [entry["id"] for entry in menu["options"]] == ["current", "balanced", "strong", "manual"]
     manual_prompt = choice("--preset", "manual", "--apply")
     assert manual_prompt["status"] == "choose-models"

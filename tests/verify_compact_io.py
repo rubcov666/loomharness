@@ -103,13 +103,15 @@ def delegation_default(root, home):
     with patch.dict(os.environ, CODEX_HOME=str(home)):
         with closing(harness["open_preferences"]()) as db, db:
             hint = harness["session_hint"](db, root, "thread-default")
-        assert harness["READER_MODEL"] in hint
+        assert "Use your current model for requested subagents." in hint
+        assert "team.py agent-profile" in hint and "gpt-6.2-sol" not in hint
         (home / "loomharness").mkdir(parents=True, exist_ok=True)
         (home / "loomharness" / "delegation.json").write_text(
             json.dumps({"read_review": "cheap-reader"}), encoding="utf8")
         with closing(harness["open_preferences"]()) as db, db:
             override = harness["session_hint"](db, root, "thread-default")
-        assert "cheap-reader" in override and harness["READER_MODEL"] not in override
+        assert "configured read-only fallback is cheap-reader" in override
+        assert "Use your current model for requested subagents." in override
 
 
 def git_status_cache(root, env):

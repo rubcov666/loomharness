@@ -41,6 +41,23 @@ with tempfile.TemporaryDirectory() as fixture:
     en_question = "Enable LoomHarness hooks for this project?"
     initial = note(event("SessionStart", cwd=english))
     assert en_question in initial and question not in initial and "LoomHarness on" in initial
+    assert "request_user_input_async" in initial and "two translated choices" in initial
+    assert "setup --cli codex --activate" in initial and "only when selectable input is unavailable" in initial
+    for client, tool in (("claude", "AskUserQuestion"), ("gemini", "ask_user"),
+                         ("opencode", "question"), ("antigravity", None), ("portable", None)):
+        payload = {"cwd": str(english), "hook_event_name": "SessionStart", "session_id": client}
+        hint = note(json.loads(run("hook", "--cli", client, raw=json.dumps(payload))))
+        assert "host's selectable input tool" in hint and "only when selectable input is unavailable" in hint
+        assert "request_user_input" not in hint
+        if tool:
+            assert f"prefer {tool} if exposed" in hint
+        activation = "harness.py enable" if client == "portable" else f"setup --cli {client} --activate"
+        assert activation in hint
+    payload = {"cwd": str(english), "hook_event_name": "UserPromptSubmit",
+               "session_id": "opencode-first-prompt", "prompt": "Please check this project."}
+    first = run("hook", "--cli", "opencode", raw=json.dumps(payload))
+    assert "prefer question if exposed" in note(json.loads(first))
+    assert run("hook", "--cli", "opencode", raw=json.dumps(payload)) == ""
     # A bare answer belongs only to the preceding question in this session and project.
     event("Stop", last_assistant_message="A quote: " + en_question, cwd=english)
     assert event("UserPromptSubmit", prompt="Yes", cwd=english) is None

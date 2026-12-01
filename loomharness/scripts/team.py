@@ -344,7 +344,7 @@ def dispatch(db, p, t, a, root):
         require(not any(r[0] not in scans for r in flow["conflicts"](db, a.id)), "shared write scope occupied")
     ticket = secrets.token_hex(10)
     tier = a.tier or t["tier"]
-    model, thinking = models["route"](db,p,root,t,tier,a.work_type,a.stage)
+    model, thinking = models["route"](db, p, root, t, tier, a.work_type, a.stage, desktop=drv is None)
     db.execute("UPDATE tasks SET state='reserved',slot=?,ticket=?,tier=? WHERE id=?", (slot, ticket, tier, a.id))
     if organized and t["slot"] is None:
         flow["ensure_review_items"](db)
@@ -511,7 +511,8 @@ def operate(db, root, a, actor):
         require(task["state"]=="working" and owner,"working card with bound owner required")
         if a.stage=="waiting":
             return {"operation":"wait","threadId":owner[0]}
-        model,thinking=models["route"](db,p,root,task,task["tier"],a.work_type,a.stage,checkpoint=True)
+        model, thinking = models["route"](db, p, root, task, task["tier"], a.work_type, a.stage,
+                                         checkpoint=True, desktop=current_driver(db) is None)
         return {"operation":"send_message_to_thread","threadId":owner[0],"model":model,
                 "thinking":thinking,"task":a.id,"stage":a.stage}
     if a.cmd == "bind":
@@ -627,6 +628,11 @@ def choose_models(root, path, a, actor, *, stderr):
 def run(a, actor, *, stdout=None, stderr=None):
     root = a.project.resolve(strict=True)
     require(root.is_dir(), "project must be a directory")
+    if a.cmd == "agent-profile":
+        profile = model_policy["coordinator_profile"](actor, quick=a.quick)
+        fields = dict(zip(("model", "reasoning_effort"), profile)) if profile else {}
+        print(json.dumps({key: value for key, value in fields.items() if value is not None}), file=stdout)
+        return
     if a.cmd == "storage":
         require(not a.workspace or not (root / "AGENT_STOP").exists(), "AGENT_STOP")
         print(json.dumps(harness_ns["board_storage"](root, a.workspace), ensure_ascii=False), file=stdout)

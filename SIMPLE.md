@@ -1,8 +1,8 @@
 # LoomHarness
 
-[English](README.md) · **Русский** · Версия **1.2.5**
+[English](README.md) · **Русский** · Версия **1.3.0**
 
-LoomHarness помогает ИИ-агентам экономить токены в задачах любого типа, от разработки и исследований до работы с документами и данными. Он локально отбирает нужные фрагменты файлов, журналов и таблиц. Полный исходник остаётся доступным. LoomHarness также помогает повторно использовать результаты проверок и распределять работу между агентами.
+LoomHarness помогает ИИ-агентам экономить токены в задачах любого типа, от разработки и исследований до работы с документами и данными. Он локально отбирает нужные фрагменты файлов, журналов и таблиц. Полный исходник остаётся доступным. LoomHarness также помогает повторно использовать результаты проверок и распределять работу между агентами. В крупных задачах координатор ведёт проект как продакт-менеджер и повторно использует агентов по ролям.
 
 ## Экономия токенов и денег
 
@@ -20,13 +20,13 @@ LoomHarness помогает ИИ-агентам экономить токены
 Скопируйте этот промпт в чат агента с доступом к терминалу.
 
 ```text
-Установи и настрой LoomHarness для этого проекта. Определи мою ОС и CLI, которым я пользуюсь.
-Скачай ветку main из https://github.com/rubcov666/loomharness. Если репозиторий недоступен, попроси у меня ZIP.
-Следуй integrations/README.md и используй Python 3.11 или новее. Выбери способ подключения для этого клиента.
-Для обновления или восстановления используй install.py из свежей копии, даже если старый harness.py пропал. Сохрани данные проектов и другие хуки.
-Для нативных хуков передай папку проекта через --project и покажи вопрос с вариантами ответа, если клиент это поддерживает. После моего согласия выполни enableArgv в папке из поля cwd и сразу начни использовать LoomHarness в чате. Если Codex требует доверия, покажи, какие хуки подтвердить и где это сделать.
-Если для CLI нет отдельной интеграции, подключи loomharness/scripts/mcp_server.py через stdio MCP при поддержке клиента. Иначе используй инструменты Python через терминал.
-Проверь подключение в этом проекте и сообщи, что работает. Если я должен подтвердить доверие или сам включить режим, покажи точный шаг.
+Install and configure LoomHarness for this project. Detect my OS and the CLI I'm using.
+Download the main branch from https://github.com/rubcov666/loomharness. If you cannot access the repository, ask me for its ZIP.
+Follow integrations/README.md and use Python 3.11 or later. Choose the documented setup for this client.
+To update or repair a native installation, run install.py from the fresh download, even if the installed harness.py is missing. Preserve existing project data and other hooks.
+For native hooks, pass my actual project directory with --project. Show the setup question as a selectable chat dialog when available. After I approve, run enableArgv in the reported cwd and start using LoomHarness in this chat. If Codex still requires trust, show the listed handlers and where to confirm them.
+For a CLI without a native adapter, connect loomharness/scripts/mcp_server.py through stdio MCP if supported. Otherwise, use the Python tools directly from the shell.
+Verify the setup for this project and report what works. If a trust prompt or activation requires my input, show me that exact step.
 ```
 
 ### Поддерживаемые CLI

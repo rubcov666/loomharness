@@ -29,9 +29,10 @@ def main():
                 assert result.returncode == 0, (args, result.stderr)
                 return result.stdout if raw else json.loads(result.stdout)
 
-        def card(area):
+        def card(area, role=None):
+            options = ["--agent-role", role] if role else []
             return call("add", "--role", area, "--title", area, "--scope", area, "--criterion", "Evidence matches",
-                        "--resource", area, "--hours", "0.5")["id"]
+                        "--resource", area, "--hours", "0.5", *options)["id"]
 
         def submit(task, ticket, actor, artifact=None, quick=True):
             call("claim", task, ticket, actor=actor)
@@ -49,21 +50,36 @@ def main():
         call("organize", "-", "--slots", 3, "--git", "none", stdin=json.dumps({
             "navigation": "Own navigation", "style": "Own visual style", "docs": "Own documentation",
         }))
-        first, second, testing = map(card, ("navigation", "style", "docs"))
-        route = call("dispatch", first, "--agent-role", "designer", "--available", "none")
+        first = card("navigation", "designer")
+        second = card("style", "designer")
+        testing = card("docs", "tester")
+        prep = "Confirm the acceptance criterion against the plan"
+        start = call("status", "--prep", prep)
+        assert start["coordinatorRole"] == "product_manager"
+        assert start["next"] == {"action": "dispatch", "cards": [{"id": first, "agent_role": "designer"}]}
+        call("dispatch", first, "--agent-role", "product_manager", error="coordinator is the product manager")
+        call("dispatch", first, "--agent-role", "navigation_feature", error="choose a work role")
+        call("dispatch", first, "--agent-role", "analyst", error="edit the open card")
+        route = call("dispatch", first, "--available", "none")
         assert route["taskName"] == "designer" and route["operation"] == "spawn_agent"
         designer = "/root/designer"
         ticket = route["brief"]["ticket"]
         call("dispatch", second, "--agent-role", "designer", "--available", "none", error="already assigned")
         call("bind", first, ticket, "/root/designer_23", error="exact name")
         call("bind", first, ticket, designer)
-        test = call("dispatch", testing, "--agent-role", "tester", "--available", "none")
+        call("claim", first, ticket, actor="lead", error="only the bound worker can claim")
+        assert call("status", "--prep", prep)["next"] == {
+            "action": "dispatch", "cards": [{"id": testing, "agent_role": "tester"}],
+        }
+        test = call("dispatch", testing, "--available", "none")
         assert test["taskName"] == "tester"
+        assert call("status", "--prep", prep)["next"] == {"action": "prepare", "step": prep}
+        assert call("status")["next"]["action"] == "wait"
         call("dispatch", second, "--agent-role", "designer", "--available", "none",
              "--third-slot", "Separate resource requested", error="already assigned")
         assert call("status")["slots"]["active"] == 2
         first_revision = submit(first, ticket, designer)
-        continued = call("dispatch", second, "--agent-role", "designer", "--available", designer)
+        continued = call("dispatch", second, "--available", designer)
         assert continued["operation"] == "send_input" and continued["threadId"] == designer
         new_ticket = continued["brief"]["ticket"]
         assert ticket != new_ticket

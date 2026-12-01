@@ -90,7 +90,7 @@ def normalize(raw, cli):
         event["hook_event_name"] = ANTIGRAVITY_EVENTS.get(name, name)
     if event.get("hook_event_name") == "UserPromptSubmit":
         event["context_usage"] = active_usage(raw, cli)
-        event["client"] = cli
+    event["client"] = cli
     if event.get("hook_event_name") == "PreToolUse":
         tools = EDIT_TOOLS.get(cli, set())
         if event.get("tool_name") in tools:

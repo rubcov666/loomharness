@@ -6,7 +6,7 @@
 
 `userHookFile` shows declarations in the user's `hooks.json` even if Codex CLI is unavailable. `lastHook` is the last recorded event in UTC for this directory and session. `null` means none was observed. Startup, user prompts, stops and checked actions are recorded. Routine tools take a fast path. Records include only the event, client, time, working directory and session ID.
 
-For installation or reactivation, run `harness.py setup --cli CLIENT` from the project. It returns a selectable question if the project or the client's native handlers need attention. Once the user agrees, `enableArgv` saves the project choice and enables the installed LoomHarness handlers in Codex. Start using `skillPath` in the current chat. Use `trustReview` for the remaining approval and `doctor` to verify the resulting state and callbacks.
+For installation or reactivation, run `harness.py setup --cli CLIENT` from the project. It returns a question and choices if the project or the client's native handlers need attention. Show them with the host's selectable input tool. In Codex, prefer `request_user_input_async` when available. The automatic activation hook offers the same choices. Use Claude Code's `AskUserQuestion`, Gemini CLI's `ask_user`, or OpenCode's `question` if exposed. In other clients, discover the available interactive input tool. Use text choices as the fallback. Once the user agrees, `enableArgv` saves the project choice and enables the installed LoomHarness handlers in Codex. Start using `skillPath` in the current chat. Use `trustReview` for the remaining approval and `doctor` to verify the resulting state and callbacks.
 
 If Codex runs on macOS or Linux and the project runs on Windows, diagnostics can be run on each participating host. Restrict operations to the hosts authorized for the task. The local LoomHarness Windows SSH client needs OpenSSH with a verified host key and a remote `python`. Run it from the relevant chat to forward its session ID.
 
@@ -51,7 +51,7 @@ python3 -I -X utf8 "$kit" read 'logs/verification.log' --start 120 --lines 20
 
 The installer registers the same four handlers for each supported CLI. Use `python -X utf8 install.py --cli claude` for Claude Code, `--cli gemini` for Gemini CLI or `--cli all` for detected clients. The installer updates the respective user settings. For evidence reads, `--lines` defaults to 40, or 12 with `--find`. Literal search is case-sensitive and gives up to 12 numbered matches with a continuation. No match returns an error. Read nearby lines with `--start 120 --lines 20`. For PDFs, images and spreadsheets, use their viewer and attach the observed result. A summary or the state file itself cannot verify its own correctness.
 
-The hook reads the requested read-review model from `read_review` in `$CODEX_HOME/loomharness/delegation.json`. Without an override it uses the default model.
+For an explicitly requested temporary subagent, `team.py agent-profile` reads the calling Codex chat's current model and reasoning effort. Add `--quick` for one lower supported effort. Use the returned fields when an override is needed and inherit any missing settings. An existing `read_review` entry in `$CODEX_HOME/loomharness/delegation.json` provides a read-only fallback for clients where lookup and inheritance are unavailable.
 
 ## Self-update
 

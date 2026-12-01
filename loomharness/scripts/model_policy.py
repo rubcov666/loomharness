@@ -1,12 +1,17 @@
 """Project-local model choices and a preview of the first-team questions."""
 
-import json
+from contextlib import closing
 from copy import copy
+import json
+import os
 from pathlib import Path
+import sqlite3
+
+import hk
 
 PRESETS = ("current", "balanced", "strong", "manual")
 ROLES = ("coordinator", "worker", "reviewer")
-EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra")
 TEXT = {
     "en": {
         "question": "How should this project use models?",
@@ -18,9 +23,9 @@ TEXT = {
         ),
         "descriptions": (
             "Use the model selected in the coordinator chat for new assignments.",
-            "Use a strong model for coordination and review. Use a standard model for workers. A fast model needs qualification for each work type.",
+            "Use a strong model for coordination and review. Workers use the catalog default model.",
             "Use a selected strong model for all roles.",
-            "Choose models for the coordinator, workers and reviewer. A fast model is optional.",
+            "Choose models for the coordinator, workers and reviewer.",
         ),
         "pick": "Which available model should be used for {role}?",
         "unavailable": "{model} is unavailable for {role}. Which model should replace it?",
@@ -48,9 +53,9 @@ TEXT = {
         ),
         "descriptions": (
             "Новые поручения используют модель, выбранную в чате координатора.",
-            "Координатор и ревьюер используют сильную модель. Исполнители работают на обычной. Быстрая модель получает формальные задачи после проверки качества.",
+            "Координатор и ревьюер используют сильную модель. Исполнители используют модель по умолчанию из каталога.",
             "Одна выбранная сильная модель для всех ролей.",
-            "Выбери модели для координатора, исполнителей и ревьюера. Быстрая модель для формальных задач по желанию.",
+            "Выбери модели для координатора, исполнителей и ревьюера.",
         ),
         "pick": "Какую доступную модель использовать для роли «{role}»?",
         "unavailable": "Модель {model} недоступна для роли «{role}». Какую выбрать взамен?",
@@ -77,6 +82,8 @@ def check(ok, message):
 
 
 def arguments(cmds, text):
+    profile = cmds.add_parser("agent-profile", help="show current Codex settings for a requested subagent")
+    profile.add_argument("--quick", action="store_true", help="prefer one lower supported reasoning level")
     cmd = cmds.add_parser("model-choice", help="preview or save model choices for this project")
     cmd.add_argument("--preset", choices=PRESETS)
     cmd.add_argument("--lang", choices=TEXT, default="en")
@@ -86,7 +93,7 @@ def arguments(cmds, text):
     for role in ("current", "strong", *ROLES):
         cmd.add_argument("--" + role, type=text)
     routine = cmd.add_mutually_exclusive_group()
-    routine.add_argument("--routine", type=text)
+    routine.add_argument("--routine", type=text, help="optional qualified model for a different client")
     routine.add_argument("--no-routine", action="store_true")
     cmd.add_argument("--current-effort", choices=EFFORTS)
     presentation = cmd.add_mutually_exclusive_group()
@@ -170,13 +177,14 @@ def effort(models, model, preferred, exact=None):
 def profiles(a, saved, models):
     """Choose model ids first. Resolve only choices that the catalog identifies unambiguously."""
     lang = TEXT[a.lang]
+    check(not a.codex or not a.routine, "Codex uses the host speed setting. --routine is for other clients.")
     preset = a.preset or (saved and saved["preset"])
     if not preset:
         check(not a.apply, "choose and confirm a preset before applying it")
         return {
             "status": "choose-preset",
             "question": lang["question"],
-            "recommended": "balanced",
+            "recommended": "current",
             "options": [
                 {"id": key, "label": label, "description": detail}
                 for key, label, detail in zip(PRESETS, lang["labels"], lang["descriptions"])
@@ -226,7 +234,7 @@ def profiles(a, saved, models):
     else:
         selected = {role: choose(role, getattr(a, role) or before[role]) for role in ROLES}
     routine = None
-    if preset in ("balanced", "manual") and not a.no_routine:
+    if not a.codex and preset in ("balanced", "manual") and not a.no_routine:
         old = confirmed.get("routine") if confirmed else None
         if a.routine or old or (preset == "balanced" and not confirmed):
             routine = choose("routine", a.routine or (old and old["model"]), category="fast", optional=True)
@@ -257,6 +265,8 @@ def profiles(a, saved, models):
         "roles": roles,
         "routine": {"model": routine, "thinking": "low"} if routine else None,
     }
+    if a.codex:
+        policy["client"] = "codex"
     result = {"status": "ready", "policy": policy, "catalog_checked": models is not None}
     if policy != saved:
         result["confirmation"] = {
@@ -327,8 +337,51 @@ def terminal(a, saved, models, source, output):
     return {"status": "cancelled"}
 
 
-def assignment(db, project, role):
-    if policy := read(db):
+def lower_effort(home, model, effort):
+    if effort is None or effort == EFFORTS[0]:
+        return effort
+    try:
+        catalog = json.loads((home / "models_cache.json").read_text(encoding="utf-8-sig"))
+        supported = next(
+            ({level["effort"] for level in entry["supported_reasoning_levels"]}
+             for entry in catalog["models"] if entry["slug"] == model),
+            (),
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return effort
+    return next((option for option in reversed(EFFORTS[:EFFORTS.index(effort)]) if option in supported), effort)
+
+
+def coordinator_profile(thread, *, quick=False):
+    if not thread:
+        return None
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    for path in hk.load("team_usage")["local_indexes"](home):
+        try:
+            with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.2)) as db:
+                row = db.execute("SELECT model,reasoning_effort FROM threads WHERE id=?", (thread,)).fetchone()
+        except (OSError, sqlite3.Error):
+            continue
+        if row and isinstance(row[0], str) and row[0].strip():
+            model, effort = row
+            effort = effort if effort in EFFORTS else None
+            return model, lower_effort(home, model, effort) if quick else effort
+    return None
+
+
+def preferred_assignment(project, policy, *, quick, desktop=True):
+    if desktop and (policy is None or policy["preset"] == "current"):
+        return coordinator_profile(project["lead"], quick=quick)
+    return None
+
+
+def assignment(db, project, role, *, quick=False):
+    policy = read(db)
+    return preferred_assignment(project, policy, quick=quick) or configured_assignment(project, policy, role)
+
+
+def configured_assignment(project, policy, role):
+    if policy:
         value = policy["roles"][role]
         return value["model"], value["thinking"]
     strong = role in ("coordinator", "reviewer")

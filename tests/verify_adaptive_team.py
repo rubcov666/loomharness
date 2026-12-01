@@ -22,6 +22,18 @@ def digest(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def coordinator(home, model, effort, supported=()):
+    index = home / "state_6.sqlite"
+    with closing(sqlite3.connect(index)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS threads(id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT)")
+        db.execute("INSERT OR REPLACE INTO threads VALUES('lead',?,?)", (model, effort))
+    if supported:
+        save(home / "models_cache.json", {"models": [{
+            "slug": model, "supported_reasoning_levels": [{"effort": level} for level in supported],
+        }]})
+    return index
+
+
 def window(root):
     init(root, "--slots", 4, "--git", "none")
     roles = ("Draft", "Notes", "Figures", "Index")
@@ -52,7 +64,10 @@ def window(root):
     quick, other_version = submitted("Notes", "notes", short=True)
     overlap, _ = submitted("Figures", "shared", short=True)
     ordinary, _ = submitted("Index", "index")
-    job = cli(root, "lead", "review", main)["brief"]
+    index = coordinator(root.parent / "codex", "current-model", "max", ("low", "high", "max"))
+    assignment = cli(root, "lead", "review", main)
+    assert (assignment["model"], assignment["thinking"]) == ("current-model", "max")
+    job = assignment["brief"]
     jid, key = job["job"], job["ticket"]
     cli(root, "reviewer", "job-claim", jid, key)
 
@@ -111,6 +126,7 @@ def window(root):
                 len(outcomes) == 1
                 and outcomes[0]["threadId"] == "reviewer"
                 and outcomes[0]["brief"]["already_claimed"]
+                and (outcomes[0]["model"], outcomes[0]["thinking"]) == ("current-model", "high")
             )
             assert decide(quick, other_version, "changes")["state"] == "active"
             state = watch()
@@ -170,6 +186,7 @@ def window(root):
         assert "reconciled" in lost.result()
         assert cli(root, "reviewer", "job", jid)["test"]["status"] == "passed"
     assert decide(main, version, "approve")["state"] == "mixed"
+    index.unlink()
     return jid, main, quick
 
 
@@ -285,6 +302,16 @@ def routing(root, job, approved, returned):
         == "fast-local"
     )
     assert cli(root, "lead", "next-stage", task, "--stage", "diagnosis")["model"] == "capable-local"
+    index = coordinator(home, "current-model", "max", ("low", "high", "max"))
+    assert cli(root, "lead", "agent-profile") == {"model": "current-model", "reasoning_effort": "max"}
+    assert cli(root, "lead", "agent-profile", "--quick") == {"model": "current-model", "reasoning_effort": "high"}
+    assert cli(root, "Figures", "agent-profile") == {}
+    bounded = cli(root, "lead", "next-stage", task, "--stage", "bounded", "--work-type", work_type)
+    assert (bounded["threadId"], bounded["model"], bounded["thinking"]) == ("Figures", "current-model", "high")
+    coordinator(home, "switched-model", "low", ("low", "medium"))
+    bounded = cli(root, "lead", "next-stage", task, "--stage", "bounded")
+    assert (bounded["model"], bounded["thinking"]) == ("switched-model", "low")
+    index.unlink()
     proof = root / "Figures.txt"
     cli(
         root,

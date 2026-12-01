@@ -7,7 +7,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import sqlite3
 import sys
 import time
@@ -15,6 +14,8 @@ import time
 
 DEFAULT_SLOTS = 2
 MAX_SLOTS = 3
+WORK_ROLES = ("developer", "tester", "analyst", "designer")
+COORDINATOR_ROLE = "product_manager"
 SERVICE_ROLES = {"review": "reviewer", "delivery": "release"}
 try:
     import hk
@@ -91,17 +92,40 @@ def agent_is_busy(db, actor):
         WHERE n.actor=? AND j.state IN ('offered','active')""", (actor,)).fetchone() is not None
 
 
+def active_roles(db):
+    if not table_exists(db, "native_routes"):
+        return set()
+    processes = [r[0] for r in db.execute("""SELECT r.process FROM native_routes r JOIN tasks t ON t.ticket=r.ticket
+        WHERE t.state IN ('reserved','working')""")]
+    if table_exists(db, "jobs"):
+        processes.extend(r[0] for r in db.execute("""SELECT r.process FROM native_routes r JOIN jobs j ON j.ticket=r.ticket
+            WHERE j.state IN ('offered','active')"""))
+    return {saved_role(process) for process in processes}
+
+
+def stored_task_role(db, task):
+    if table_exists(db, "native_task_roles"):
+        row = db.execute("SELECT role FROM native_task_roles WHERE task=?", (task,)).fetchone()
+        if row:
+            return row[0]
+    return None
+
+
+def task_role(area, *, analysis=False):
+    if area in WORK_ROLES:
+        return area
+    return "analyst" if analysis else "developer"
+
+
+def save_task_role(db, task, role):
+    db.execute("""CREATE TABLE IF NOT EXISTS native_task_roles (
+        task INTEGER PRIMARY KEY REFERENCES tasks(id), role TEXT NOT NULL)""")
+    db.execute("INSERT OR REPLACE INTO native_task_roles VALUES (?,?)", (task, role))
+
+
 def select_agent(db, role, model, thinking, args):
     name = f"/root/{role}"
-    active = []
-    if table_exists(db, "native_routes"):
-        active = [r[0] for r in db.execute("""SELECT r.process FROM native_routes r JOIN tasks t ON t.ticket=r.ticket
-            WHERE t.state IN ('reserved','working')""")]
-        if table_exists(db, "jobs"):
-            active.extend(r[0] for r in db.execute("""SELECT r.process FROM native_routes r JOIN jobs j ON j.ticket=r.ticket
-                WHERE j.state IN ('offered','active')"""))
-    require(not any(saved_role(process) == role for process in active),
-            f"{role} is already assigned; wait for the role to finish")
+    require(role not in active_roles(db), f"{role} is already assigned; wait for the role to finish")
     if args.reuse:
         require(args.reuse == name, f"use the named agent {name} for this role")
     old = previous_route(db, name)
@@ -119,10 +143,17 @@ def select_agent(db, role, model, thinking, args):
 def route_assignment(db, kind, assignment, args):
     brief = assignment["brief"]
     ticket = brief["ticket"]
-    role = (args.agent_role or "developer") if kind == "dispatch" else SERVICE_ROLES[kind]
+    if kind == "dispatch":
+        saved = stored_task_role(db, brief["id"])
+        require(not saved or args.agent_role in (None, saved), "edit the open card before changing its agent role")
+        role = saved or args.agent_role or task_role(brief["role"], analysis=brief.get("analysis_only", False))
+    else:
+        role = SERVICE_ROLES[kind]
     model, thinking = assignment["model"], assignment["thinking"]
     reuse = select_agent(db, role, model, thinking, args)
     if kind == "dispatch":
+        if saved is None:
+            save_task_role(db, brief["id"], role)
         slot = f"agent/task/{brief['id']}/{ticket}"
         if reuse:
             owner = db.execute("SELECT slot FROM chats WHERE thread=?", (reuse,)).fetchone()
@@ -206,7 +237,33 @@ def review_batch(db, project):
     return [{"id": r["id"], "revision": r["revision"], "role": r["role"]} for r in batch]
 
 
-def status_snapshot(db, project, ids, stopped):
+def next_coordinator_action(db, project, state, prep):
+    if state["stopped"] or state["paused"]:
+        return {"action": "stop" if state["stopped"] else "paused"}
+    plan = team["plan"](db, project, True, with_offers=True)
+    survey = team["initiative"]["pulse"](db, project, plan)
+    dispatch = []
+    reviews = []
+    if state["slots"]["active"] < DEFAULT_SLOTS:
+        busy = active_roles(db)
+        scans = team["initiative"]["scan_ids"](db)
+        for card in plan["tasks"]:
+            role = stored_task_role(db, card["id"]) or task_role(card["role"], analysis=card["id"] in scans)
+            if role not in busy:
+                dispatch.append({"id": card["id"], "agent_role": role})
+                break
+        reviews = state["reviews"]
+    next_state = {
+        "owner_decision": survey.get("owner_decision"),
+        "review_ready": reviews,
+        "service_jobs": plan.get("service_jobs", ()),
+        "dispatch": dispatch,
+        "workers": state["workers"],
+    }
+    return hk.load("inbox")["coordinator_next"](next_state, reviews, prep)
+
+
+def status_snapshot(db, project, ids, stopped, prep=None):
     db.execute("BEGIN")
     with db:
         p = db.execute("SELECT * FROM project WHERE id=1").fetchone()
@@ -230,6 +287,8 @@ def status_snapshot(db, project, ids, stopped):
             state["cards"] = [dict(r) for r in db.execute(f"""SELECT t.id,t.state,t.role,{available} AS revision
                 FROM tasks t {join} WHERE t.id IN ({markers}) ORDER BY t.id""", ids)]
         state["slots"] = {"active": len(workers) + len(state.get("jobs", [])), "default": DEFAULT_SLOTS, "maximum": MAX_SLOTS}
+        state["coordinatorRole"] = COORDINATOR_ROLE
+        state["next"] = next_coordinator_action(db, p, state, prep)
     cursor = hashlib.sha256(json.dumps([str(project), state], sort_keys=True).encode()).hexdigest()
     return dict(changed=True, cursor=cursor, **state)
 
@@ -248,7 +307,7 @@ def read_status(root, args):
             version = (db.execute("PRAGMA data_version").fetchone()[0], stopped)
             if version != previous:
                 previous = version
-                snapshot = status_snapshot(db, root, args.ids, stopped)
+                snapshot = status_snapshot(db, root, args.ids, stopped, args.prep)
                 if snapshot["cursor"] != args.after:
                     return snapshot
             remaining = deadline - time.monotonic()
@@ -309,6 +368,10 @@ def operate(db, root, args, actor):
         return original_operate(db, root, args, actor)
     cmd = args.cmd
     lead = actor == project["lead"]
+    if cmd in {"add", "edit"} and args.agent_role:
+        result = original_operate(db, root, args, actor)
+        save_task_role(db, result["id"], args.agent_role)
+        return result
     review_next = cmd == "review-next"
     if cmd in {"review-next", "dispatch", "review", "delivery"}:
         require(lead and not project["paused"], "active coordinator required")
@@ -347,6 +410,7 @@ def operate(db, root, args, actor):
         if slot and (slot[0] or "").startswith("agent/task/"):
             owner = db.execute("SELECT thread FROM chats WHERE slot=?", (slot[0],)).fetchone()
             if cmd == "claim":
+                require(not lead, "only the bound worker can claim this card")
                 require(owner and owner[0] == actor, "coordinator must bind the new subagent before claim")
             else:
                 if not owner:
@@ -387,8 +451,9 @@ def operate(db, root, args, actor):
 
 
 def worker_role(value):
-    if not re.fullmatch(r"[a-z][a-z_]{0,31}", value) or value in {"root", *SERVICE_ROLES.values()}:
-        raise argparse.ArgumentTypeError("use a role name such as developer, tester, or designer")
+    if value not in WORK_ROLES:
+        supported = ", ".join(WORK_ROLES)
+        raise argparse.ArgumentTypeError(f"choose a work role from {supported}. The coordinator is the product manager.")
     return value
 
 
@@ -408,10 +473,12 @@ def arguments(argv=None):
             command.add_argument("ids", nargs="*", type=int)
             command.add_argument("--after")
             command.add_argument("--wait", type=float, default=0)
+            command.add_argument("--prep", type=team["nonempty"], metavar="STEP",
+                                 help="one quick independent step if work cannot be dispatched")
         options.cmd = rest[0]
         return command.parse_args(rest[1:], namespace=options)
     parser = team["build_parser"]()
-    parser.epilog = "Native coordinator commands: status [CARD ...] [--after CURSOR --wait SECONDS], review-next. Pass --available AGENT for each live idle agent, or --available none. Dispatch can select a work role such as --agent-role designer. Use --third-slot REASON for an exceptional independent assignment."
+    parser.epilog = "Native coordinator commands: status [CARD ...] [--after CURSOR --wait SECONDS], review-next. Pass --available AGENT for each live idle agent, or --available none. Use --agent-role on add or edit to assign a fixed work role. Use --third-slot REASON for an exceptional independent assignment."
     return parser.parse_args(rest, namespace=options)
 
 
@@ -420,7 +487,8 @@ def main(argv=None):
     root = args.project.resolve(strict=True)
     require(root.is_dir(), "project must be a directory")
     require(args.cmd not in {"serve", "rpc"}, "use the local adapter directly for native assignments")
-    require(not args.agent_role or args.cmd == "dispatch", "use --agent-role only with dispatch")
+    require(not args.agent_role or args.cmd in {"add", "edit", "dispatch"},
+            "use --agent-role on add, edit or first dispatch")
     require(not (args.reuse or args.available) or args.cmd in {"dispatch", "review", "review-next", "delivery"},
             "use agent routing options only when reserving a new assignment")
     if args.available and "none" in args.available:

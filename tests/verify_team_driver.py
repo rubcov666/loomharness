@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -89,6 +90,10 @@ with tempfile.TemporaryDirectory() as folder:
     fake_cli(fake_bin / "claude", FAKE_CLAUDE)
     fake_cli(fake_bin / "gemini", FAKE_GEMINI)
     env_cli = dict(env, PATH=str(fake_bin) + os.pathsep + os.environ.get("PATH", ""))
+    with sqlite3.connect(Path(env["CODEX_HOME"]) / "state_6.sqlite") as index:
+        index.execute("CREATE TABLE threads(id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT)")
+        index.execute("INSERT INTO threads VALUES('lead','codex-model','max')")
+    index.close()
 
     team(env_cli, root, "lead", "driver", "set", "claude")
     result = team(env_cli, root, "lead", "dispatch", task_id, "--reply-language", "ru")
@@ -96,6 +101,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert result["brief"]["reply_language"] == "ru"
     cmd = [str(c) for c in result["command"]]
     assert cmd[cmd.index("--cli") + 1] == "claude"
+    assert cmd[cmd.index("--model") + 1] == "m1"
     assert cmd[cmd.index("--task") + 1] == str(task_id)
     assert cmd[cmd.index("--project") + 1] == str(root)
 
@@ -141,6 +147,7 @@ with tempfile.TemporaryDirectory() as folder:
     team(env_cli, root, "lead", "driver", "set", "desktop")
     result = team(env_cli, root, "lead", "dispatch", task_id, "--reply-language", "fr")
     assert result["operation"] == "create_thread", result
+    assert (result["model"], result["thinking"]) == ("codex-model", "max")
     assert result["brief"]["reply_language"] == "fr"
 
     # A grandchild outlives the timeout unless the full process tree is killed.

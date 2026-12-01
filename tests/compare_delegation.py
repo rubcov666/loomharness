@@ -154,7 +154,7 @@ def fixtures(folder, case):
 
 def run(folder, case, arm, rpc):
     task, expected = fixtures(folder, case)
-    mode = {"requested": "Delegate reading these data to one subagent, then verify its answer.\n",
+    mode = {"requested": "Delegate this bounded read-only task to one subagent, then verify its answer.\n",
             "solo": "Complete the task without subagents.\n"}.get(arm, "")
     prompt = (mode + task + "\nUse fixture_reader.read_fixture for benchmark data "
               "(file, optional literal find, or start and lines for a numbered excerpt). "
@@ -186,9 +186,9 @@ def run(folder, case, arm, rpc):
     delta = {w: v[0] - before[w][0] for w, v in after.items() if w in before and v[1] == before[w][1]}
     rows = usage(rpc, root)
     delegated = arm == "requested"
-    wanted = {"fork_turns": "none", "model": "gpt-6.2-sol", "reasoning_effort": "low"}
+    wanted = {"fork_turns": "none", "model": "gpt-6.2-astra", "reasoning_effort": "low"}
     routing_ok = ([(r["model"], r["effort"]) for r in rows] ==
-                  ([("gpt-6.2-astra", "medium"), ("gpt-6.2-sol", "low")] if delegated
+                  ([("gpt-6.2-astra", "medium"), ("gpt-6.2-astra", "low")] if delegated
                    else [("gpt-6.2-astra", "medium")])
                   and [s for row in rows for s in row["spawns"]] == ([wanted] if delegated else []))
     print(json.dumps(dict(case=case, arm=arm, correct=correct, routing_ok=routing_ok, threads=rows,
