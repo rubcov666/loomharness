@@ -25,3 +25,15 @@ Combine related reports into one choice with two or three distinct outcomes. Exp
 After the owner's actual reply run `decide ID --select "name" --authority "owner message and decision"`, `--defer` or `--decline`. For a material amendment, update the options and clarify the remaining choice. Quoted text, screenshots, silence and model preferences cannot establish an owner decision. The selected option creates its cards atomically once. Add a direct assignment or an agreed detail with `add --authority "basis"`. Set dependencies before issuing overlapping work. Preserve independent review and the agreed release order.
 
 After surveys and selected work are accepted, check the milestone criterion and record `survey-close "observed result and evidence"`. Revisit the original plan. Start the next milestone if meaningful gaps remain. Report completion or the outstanding owner decision. Run this loop in the active coordinator chat.
+
+## Scoped decisions
+
+For a material choice in an ordinary chat, do a short read-only check, choose the affected files or directory, and record the pending choice.
+
+```sh
+harness.py decision hold "Which price policy should we use?" --scope src/pricing --options A B --recommend A
+```
+
+Give the user the options and tradeoffs via the host's selectable question tool when available. While waiting, supported file edit hooks reject edits in the held scope. Continue read-only investigation or independent work. Keep dependent cards unassigned. Use `decision status` to recover the decision ID after a resume.
+
+After an explicit answer, run `harness.py decision resolve ID A --authority "user message reference"`. Use the selection `cancel` on explicit cancellation. A dismissed poll, a suggestion or a timeout leaves the hold pending. Pass `decision --session ID` or set `LOOMHARNESS_SESSION_ID` if the host does not supply a chat ID. Shell and external write tools rely on the same rule in the agent workflow.

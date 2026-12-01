@@ -16,6 +16,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import context
+from harness import workflow_notice
 import history
 import hk
 import metrics
@@ -28,7 +29,7 @@ NAME = "loomharness"
 PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
 
-VERSION = hk.version()
+WORKFLOW_VERSION = hk.version()
 
 LOCAL_READ_ONLY_ANNOTATIONS = {
     "readOnlyHint": True,
@@ -38,6 +39,20 @@ LOCAL_READ_ONLY_ANNOTATIONS = {
 }
 
 TOOLS = [
+    {
+        "name": "harness_promotion_check",
+        "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
+        "description": "Reconcile a staged change inventory and verify the observed production revision and features.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "plan": {"type": "string", "description": "Path to the staged inventory and release plan."},
+                "live": {"type": "string", "description": "Path to observations from the production deployment."},
+            },
+            "required": ["plan"],
+            "additionalProperties": False,
+        },
+    },
     {
         "name": "harness_context_budget",
         "annotations": LOCAL_READ_ONLY_ANNOTATIONS,
@@ -189,7 +204,11 @@ def call_tool(name, arguments):
     args = {} if arguments is None else arguments
     if not isinstance(args, dict):
         raise ValueError("Tool arguments must be an object.")
-    if name == "harness_context_budget":
+    if name == "harness_promotion_check":
+        live = resolve_path(args["live"], None) if "live" in args else None
+        result = hk.load("promotion")["check"](resolve_path(args["plan"], None), live)
+        text = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    elif name == "harness_context_budget":
         text = json.dumps(history.budget(**args))
     elif name == "harness_view":
         path = resolve_path(args["path"], args.get("root"))
@@ -241,6 +260,7 @@ def call_tool(name, arguments):
 
 
 def handle(message):
+    global WORKFLOW_VERSION
     # main() forwards the result or error in the JSON-RPC response.
     method = message.get("method")
     params = message.get("params", {})
@@ -253,12 +273,21 @@ def handle(message):
         version = requested if requested in PROTOCOL_VERSIONS else PROTOCOL_VERSIONS[0]
         return {"result": {"protocolVersion": version,
                            "capabilities": {"tools": {}},
-                           "serverInfo": {"name": NAME, "version": VERSION}}}
+                           "serverInfo": {"name": NAME, "version": hk.version()}}}
     if method == "tools/list":
         return {"result": {"tools": TOOLS}}
     if method == "tools/call":
         try:
             content = call_tool(params.get("name"), params.get("arguments"))
+            installed = hk.version()
+            if installed not in ("unknown", WORKFLOW_VERSION):
+                try:
+                    notice = workflow_notice(installed)
+                except OSError:
+                    pass  # The updater may still be publishing the local files.
+                else:
+                    content.append({"type": "text", "text": notice})
+                    WORKFLOW_VERSION = installed
             return {"result": {"content": content, "isError": False}}
         except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError, sqlite3.Error) as exc:
             return {"result": {"content": [{"type": "text", "text": str(exc)}], "isError": True}}

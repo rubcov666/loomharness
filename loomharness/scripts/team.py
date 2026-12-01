@@ -664,7 +664,10 @@ def run(a, actor, *, stdout=None, stderr=None):
         return
     path = board_path(root)
     if a.cmd == "intake":
-        print(json.dumps(intake(root, path, actor, native=getattr(a, "native", False)), ensure_ascii=False), file=stdout)
+        result = intake(root, path, actor, native=getattr(a, "native", False))
+        if hint := harness_ns["tool_workflow"](root, actor, "team intake"):
+            result["workflow"] = hint
+        print(json.dumps(result, ensure_ascii=False), file=stdout)
         return
     if a.cmd == "model-choice":
         result = choose_models(root, path, a, actor, stderr=stderr)
@@ -674,6 +677,8 @@ def run(a, actor, *, stdout=None, stderr=None):
         require(path.is_file(), "no team board for this project")
         observe = hk.load("inbox")["observe"]
         result = observe(path, root, a, actor, plan, initiative, flow, show_card, resource_policy)
+        if hint := harness_ns["tool_workflow"](root, actor, "team inbox"):
+            result["workflow"] = hint
         print(json.dumps(result, ensure_ascii=False, separators=(",", ":")), file=stdout)
         return
     if a.cmd == "usage":
@@ -836,7 +841,7 @@ def main():
         return serve(a)
     if a.cmd == "rpc":
         return run_rpc(a)
-    run(a, a.actor_id or os.environ.get("CODEX_THREAD_ID"))
+    run(a, a.actor_id or hk.session_id())
 
 
 if __name__ == "__main__":

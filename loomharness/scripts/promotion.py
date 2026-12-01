@@ -40,28 +40,59 @@ def read_plan(path):
                 f"Included change {name} needs passing evidence on the tested candidate.")
         require(revision(result.get("revision")) == candidate, f"Included change {name} was tested on a different revision.")
     require(all(text(reason) for reason in defer.values()), "Each deferred change needs a reason.")
-    return {"target": plan["target"], "revision": candidate, "include": include, "defer": defer}
+    result = {"target": plan["target"], "revision": candidate, "include": include, "defer": defer,
+              "verify_deferred": True}
+    runtime = revision(plan["runtime_revision"]) if "runtime_revision" in plan else candidate
+    if runtime != candidate:
+        require(text(plan.get("runtime_evidence")), "Reference the staged candidate-to-runtime mapping in runtime_evidence.")
+        result.update(runtime_revision=runtime, runtime_evidence=plan["runtime_evidence"])
+    return result
 
 
 def verify_live(plan, path):
     live = object_from(path)
     require(live.get("target") == plan["target"], "Live evidence is for a different target.")
-    require(revision(live.get("revision")) == plan["revision"], "Running revision differs from the tested candidate.")
+    observed = revision(live.get("revision"))
+    expected = plan.get("runtime_revision", plan["revision"])
+    require(observed == expected,
+            f"Running revision differs from the tested candidate. Expected {expected}, observed {observed}.")
     checks = live.get("checks")
-    require(isinstance(checks, dict), "Provide live checks for the included changes.")
+    require(isinstance(checks, dict), "Provide live checks for the staged changes.")
     verified = {}
+    deferred = {}
+    issues = []
+    if plan.get("verify_deferred") and not text(live.get("revision_evidence")):
+        issues.append("Reference the observation of the running revision in revision_evidence.")
     for name in plan["include"]:
         item = checks.get(name)
-        require(isinstance(item, dict) and item.get("status") == "passed" and text(item.get("evidence")),
-                f"Missing passing live evidence for {name}.")
-        verified[name] = item["evidence"]
-    return {"target": plan["target"], "revision": plan["revision"], "verified": verified}
+        if isinstance(item, dict) and item.get("status") == "passed" and text(item.get("evidence")):
+            verified[name] = item["evidence"]
+        else:
+            issues.append(f"Missing passing live evidence for {name}.")
+    if plan.get("verify_deferred"):
+        for name in plan["defer"]:
+            item = checks.get(name)
+            if isinstance(item, dict) and item.get("status") in ("absent", "unchanged") and text(item.get("evidence")):
+                deferred[name] = {"status": item["status"], "evidence": item["evidence"]}
+            elif isinstance(item, dict) and item.get("status") in ("present", "passed"):
+                issues.append(f"Deferred change found in production: {name}.")
+            else:
+                issues.append(f"Missing evidence that deferred change {name} is absent or unchanged.")
+    require(not issues, " ".join(issues))
+    result = {"target": plan["target"], "revision": observed, "verified": verified, "deferred": deferred}
+    if observed != plan["revision"]:
+        result["candidate_revision"] = plan["revision"]
+    if plan.get("verify_deferred"):
+        result["revision_evidence"] = live["revision_evidence"]
+    return result
 
 
 def check(plan_path, live_path=None):
     plan = read_plan(plan_path)
     result = {"status": "ready", "target": plan["target"], "revision": plan["revision"],
               "include": list(plan["include"]), "defer": plan["defer"]}
+    if "runtime_revision" in plan:
+        result["runtime_revision"] = plan["runtime_revision"]
     if live_path is not None:
         result.update(status="verified", **verify_live(plan, live_path))
     return result

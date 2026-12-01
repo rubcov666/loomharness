@@ -141,8 +141,9 @@ def main():
         call(*finish, actor=publisher, error="needs --live-evidence")
         live = project / "live.json"
         live.write_text(json.dumps({
-            "target": "production fixture", "revision": first_revision,
-            "checks": {"navigation": {"status": "passed", "evidence": "live check"}},
+            "target": "production fixture", "revision": first_revision, "revision_evidence": "running digest",
+            "checks": {"navigation": {"status": "passed", "evidence": "live check"},
+                       "style": {"status": "unchanged", "evidence": "installed style matches baseline"}},
         }), encoding="utf-8")
         assert call(*finish, "--live-evidence", live.name, actor=publisher)["state"] == "done"
         assert call(*finish, actor=publisher)["state"] == "done"

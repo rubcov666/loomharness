@@ -526,6 +526,13 @@ def main():
     resources_parser.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     args = parser.parse_args()
     cwd = Path.cwd().resolve()
+    session = os.environ.get("LOOMHARNESS_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+    if session and args.action in ("start", "batch", "run"):
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from harness import tool_workflow
+
+        if hint := tool_workflow(cwd, session, "context " + args.action):
+            print(hint, file=sys.stderr, flush=True)
     if args.action == "resources":
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import resources

@@ -164,6 +164,8 @@ def add_commands(cmds, text):
     delivery.add_argument("--effects", choices=("handoff", "git", "service"), nargs="+", default=["handoff"])
     delivery.add_argument("--authority", type=text, help="reference to direct user authorization for publish")
     delivery.add_argument("--promotion", type=Path, help="staged change inventory for a production deployment")
+    delivery.add_argument("--environment", choices=("staging", "production"),
+                          help="service publishes default to production; set staging for a test deployment")
     for name in ("job", "job-bind", "job-claim", "verdict", "verdicts", "delivered", "job-cancel"):
         parser = cmds.add_parser(name)
         parser.add_argument("id", type=int)
@@ -310,11 +312,17 @@ def assign(db, p, root, a):
         check("git" not in a.effects or (policy and policy["mode"] == "existing"), "Git disabled for this project")
         effects = ",".join(sorted(set(a.effects)))
         check(action != "publish" or authority, "publish needs the user's release instruction")
+        environment = getattr(a, "environment", None)
+        if action == "publish" and environment is None and "service" in a.effects:
+            environment = "production"
         if getattr(a, "promotion", None):
-            check(action == "publish", "a promotion plan applies to a published deployment")
+            check(action == "publish" and environment != "staging", "a promotion plan applies to a production publish")
             promotion = hk.load("promotion")["read_plan"](root / a.promotion)
             check(promotion["target"] == target and promotion["revision"] == ref,
                   "promotion plan does not match the delivery target and revision")
+            environment = "production"
+        check(action != "publish" or environment != "production" or promotion,
+              "production delivery needs --promotion with the staged change inventory")
         notes = []
         for tid in ids:
             approved = db.execute("""SELECT r.note,t.title,t.evidence,s.artifact FROM review_items r
@@ -329,6 +337,8 @@ def assign(db, p, root, a):
         check(not done, "this candidate already completed this operation on this target")
         brief = {"approvals": notes, "target": target, "action": action, "authority": authority,
                  "effects": effects.split(","), "git": policy}
+        if environment:
+            brief["environment"] = environment
     ticket = secrets.token_hex(10)
     jid = db.execute("INSERT INTO jobs(kind,ticket,revision,target,action,authority,effects) VALUES(?,?,?,?,?,?,?)",
                      (kind,ticket,ref,target,action,authority,effects)).lastrowid

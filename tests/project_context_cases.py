@@ -4,6 +4,7 @@ import hashlib
 from importlib.util import find_spec
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -88,11 +89,43 @@ def run_checks(root, tool):
     plan.write_text(json.dumps(scope), encoding="utf-8")
     assert json.loads(invoke("promotion-check", plan).stdout)["status"] == "ready"
     live = root / "live.json"
-    evidence = {"target": "production", "revision": ref,
-                "checks": {"fix": {"status": "passed", "evidence": "observed runtime behavior"}}}
+    evidence = {"target": "production", "revision": ref, "revision_evidence": "running digest receipt",
+                "checks": {"fix": {"status": "passed", "evidence": "observed runtime behavior"},
+                           "later": {"status": "unchanged", "evidence": "running flag stayed off"}}}
     live.write_text(json.dumps(evidence), encoding="utf-8")
     verified = json.loads(invoke("promotion-check", plan, "--live", live).stdout)
     assert verified["status"] == "verified" and verified["verified"] == {"fix": "observed runtime behavior"}
+    assert verified["deferred"]["later"]["status"] == "unchanged"
+
+    installed = root / "installed"
+    shutil.copytree(tool.parents[1], installed, ignore=shutil.ignore_patterns("__pycache__"))
+    with subprocess.Popen([sys.executable, "-I", "-B", str(installed / "scripts/mcp_server.py")], cwd=root,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, encoding="utf-8") as server:
+        def verify_over_mcp():
+            request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+                "name": "harness_promotion_check", "arguments": {"plan": str(plan), "live": str(live)}}}
+            server.stdin.write(json.dumps(request) + "\n")
+            server.stdin.flush()
+            return json.loads(server.stdout.readline())["result"]["content"]
+
+        assert len(verify_over_mcp()) == 1
+        (installed / "VERSION").write_text("99.0.0\n", encoding="utf-8")
+        observed = verify_over_mcp()
+        assert json.loads(observed[0]["text"]) == verified
+        assert observed[1]["text"].startswith("LoomHarness 99.0.0 workflow.")
+        assert len(verify_over_mcp()) == 1
+        server.stdin.close()
+
+    scope["runtime_revision"] = other
+    plan.write_text(json.dumps(scope), encoding="utf-8")
+    assert "candidate-to-runtime mapping" in invoke("promotion-check", plan).stderr
+    scope["runtime_evidence"] = "staging package manifest"
+    plan.write_text(json.dumps(scope), encoding="utf-8")
+    assert "Running revision differs" in invoke("promotion-check", plan, "--live", live).stderr
+    evidence["revision"] = other
+    live.write_text(json.dumps(evidence), encoding="utf-8")
+    result = json.loads(invoke("promotion-check", plan, "--live", live).stdout)
+    assert result["revision"] == other and result["candidate_revision"] == ref
 
     java = root / "Store.java"
     java.write_text('''class Store {

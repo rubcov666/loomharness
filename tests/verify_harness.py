@@ -107,11 +107,11 @@ with tempfile.TemporaryDirectory() as fixture:
     assert "references/team.md" in first_enabled
     assert "init --goal GOAL --cards -" in first_enabled
     assert "then start or reuse its exact role" in first_enabled
-    assert "Check proposed approaches independently" in first_enabled
-    assert "owner's choice before dependent changes" in first_enabled
-    assert "Apply agreed decisions and clear fixes directly." in first_enabled
+    assert "check current evidence and challenge assumptions" in first_enabled
+    assert "wait for the user's explicit choice before dependent edits" in first_enabled
+    assert "apply clear instructions directly." in first_enabled
     assert "context.py promotion-check" in first_enabled
-    assert "running revision and every included change" in first_enabled
+    assert "confirm each deferred change is absent or unchanged" in first_enabled
     assert not (Path(env["CODEX_HOME"]) / "loomharness" / "teams").exists()
     # A repeat SessionStart of the same chat injects nothing (receipt dedup).
     assert event("SessionStart") is None
@@ -131,11 +131,50 @@ with tempfile.TemporaryDirectory() as fixture:
     assert doctor["lastHook"]["workflowVersion"] == version
     assert doctor["codexRegistry"]["status"] == "not_queried"
     live_edit = {"session": "live-edit", "target": "docs/guide.md"}
-    live_hint = note(event("PreToolUse", **live_edit))
+    withheld = event("PreToolUse", **live_edit)["hookSpecificOutput"]
+    assert withheld["permissionDecision"] == "deny"
+    live_hint = withheld["permissionDecisionReason"]
     assert f"LoomHarness {version} workflow." in live_hint
-    assert "owner's choice before dependent changes" in live_hint
+    assert "wait for the user's explicit choice before dependent edits" in live_hint
     assert event("PreToolUse", **live_edit) is None
     assert event("UserPromptSubmit", session="live-edit", prompt="Continue") is None
+
+    with closing(sqlite3.connect(root / ".loomharness/data/workflow.sqlite3")) as db, db:
+        db.executemany("INSERT INTO workflow_deliveries VALUES(?,?,?,?,?)",
+                       [(chat, "1.5.1", "SessionStart", 0, None)
+                        for chat in ("old-shell", "old-stop", "old-team", "old-gemini")])
+    shell_hint = note(event("PreToolUse", session="old-shell", tool="Bash"))
+    assert shell_hint.startswith(f"LoomHarness {version} workflow.") and len(shell_hint) < 1100
+    assert event("PreToolUse", session="old-shell", tool="Bash") is None
+    assert event("UserPromptSubmit", session="old-shell", prompt="Continue") is None
+    stopped = event("Stop", session="old-stop")
+    assert stopped["decision"] == "block" and stopped["reason"].startswith(f"LoomHarness {version} workflow.")
+    assert event("Stop", session="old-stop", stop_hook_active=True) is None
+    assert event("Stop", session="old-stop") is None
+    gemini_stop = dict(cwd=str(root), hook_event_name="AfterAgent", session_id="old-gemini")
+    assert json.loads(run("hook", "--cli", "gemini", raw=json.dumps(gemini_stop)))["decision"] == "deny"
+    assert run("hook", "--cli", "gemini", raw=json.dumps(gemini_stop)) == ""
+
+    intake_cmd = [sys.executable, "-I", "-B", str(script.with_name("team.py")), "--actor", "old-team", "intake"]
+    first_intake = json.loads(subprocess.check_output(intake_cmd, env=env, cwd=root))
+    assert first_intake["workflow"].startswith(f"LoomHarness {version} workflow.")
+    assert "workflow" not in json.loads(subprocess.check_output(intake_cmd, env=env, cwd=root))
+    assert event("UserPromptSubmit", session="old-team", prompt="Continue") is None
+
+    scoped = "src/pricing"
+    question_args = ("decision", "hold", "Which price policy?", "--scope", scoped,
+                     "--options", "A", "B", "--recommend", "A")
+    hold = json.loads(run(*question_args))
+    assert hold == json.loads(run(*question_args))
+    assert json.loads(run("decision", "status"))["state"] == "pending"
+    blocked = event("PreToolUse", session="live-edit", target=scoped + "/Pricing.java")["hookSpecificOutput"]
+    assert hold["id"] in blocked["permissionDecisionReason"]
+    assert event("PreToolUse", session="live-edit", target="src/pricing-old/Pricing.java") is None
+    run("decision", "resolve", hold["id"], "C", "--authority", "test owner response", ok=False)
+    assert denied(session="live-edit", target=scoped + "/Pricing.java")
+    resolved = json.loads(run("decision", "resolve", hold["id"], "B", "--authority", "test owner response"))
+    assert resolved["selection"] == "B"
+    assert event("PreToolUse", session="live-edit", target=scoped + "/Pricing.java") is None
     checkpoint = root / ".loomharness" / "checkpoint.json"
     checkpoint.parent.mkdir(exist_ok=True)
     checkpoint.write_text("{}", encoding="utf-8")

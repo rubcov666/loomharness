@@ -23,6 +23,10 @@ def version(skill=None):
         return "unknown"
 
 
+def session_id():
+    return os.environ.get("LOOMHARNESS_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
+
+
 def profile_home(base=None):
     """Installation data directory under $CODEX_HOME/loomharness.
 

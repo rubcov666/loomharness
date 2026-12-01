@@ -126,6 +126,8 @@ def scenario(root):
             "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": "tested artifact smoke"}},
             "defer": {}}
     manifest.write_text(json.dumps(plan), encoding="utf-8")
+    assert "needs --promotion" in cli(root, "lead", "delivery", a, *req, "--action", "publish",
+                                     "--effects", "service", "--authority", "test owner instruction", fail=True)
     release_args = ("--action", "publish", "--effects", "service", "--authority", "test owner instruction",
                     "--promotion", manifest.name)
     assert "new-scheduler" in cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
@@ -148,12 +150,21 @@ def scenario(root):
     assert "Missing passing live evidence for import-fix" in cli(
         root, "publisher", *done, "--live-evidence", live.name, fail=True)
     assert cli(root, "lead", "job", args[0])["state"] == "active"
-    final_evidence = {"target": "approved folder", "revision": ref,
+    final_evidence = {"target": "approved folder", "revision": ref, "revision_evidence": "installed file SHA-256",
                       "checks": {"import-fix": {"status": "passed", "evidence": "observed installed package and import"}}}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    assert "deferred change new-scheduler" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    final_evidence["checks"]["new-scheduler"] = {"status": "present", "evidence": "staged class is present"}
+    live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    assert "Deferred change found in production" in cli(
+        root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    assert cli(root, "lead", "job", args[0])["state"] == "active"
+    final_evidence["checks"]["new-scheduler"] = {"status": "absent", "evidence": "installed classes"}
+    live.write_text(json.dumps(final_evidence), encoding="utf-8")
     cli(root, "publisher", *done, "--live-evidence", live.name)
-    assert cli(root, "lead", "job", args[0])["live_evidence"]["verified"] == {
-        "import-fix": "observed installed package and import"}
+    receipt = cli(root, "lead", "job", args[0])["live_evidence"]
+    assert receipt["verified"] == {"import-fix": "observed installed package and import"}
+    assert receipt["deferred"]["new-scheduler"]["status"] == "absent"
     cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
     assert not (root / ".git").exists()
     assert not cli(root, "lead", "plan")["service_jobs"]

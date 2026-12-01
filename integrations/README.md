@@ -16,7 +16,7 @@ Use compact reads, local metrics and context budgeting in MCP-capable agents. Li
 | Gemini Desktop chat | Remote MCP over HTTPS | — | — | Requires an HTTP-to-stdio wrapper |
 | Other MCP agents | `mcp_server.py` | — | — | File reads, search, maps, metrics and context budget |
 
-Codex Desktop and Claude Desktop Code use the same local command-hook settings as their CLIs. One installation serves both. After an update, the next prompt or supported edit callback supplies the revised workflow once per session. [Codex hooks](https://developers.openai.com/codex/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Antigravity hooks](https://antigravity.google/docs/hooks)
+Codex Desktop and Claude Desktop Code use the same local command-hook settings as their CLIs. One installation serves both. After a local update, an already-open chat receives a short workflow notice once on its next supported prompt or tool callback. A supported editor pauses once before the first edit if the workflow has changed. Codex, Claude Code and Gemini CLI can also refresh at the end of an active turn. Board intake, native status and the command runner can supply the notice when hooks are unavailable and the host supplies a session ID. An MCP process with update support supplies the revised notice on the next successful tool call. Idle chats refresh when they next run. [Codex hooks](https://developers.openai.com/codex/hooks) · [Claude Code hooks](https://code.claude.com/docs/en/hooks) · [Gemini CLI hooks](https://geminicli.com/docs/hooks/reference/)
 
 ## Update or repair an installation
 
@@ -36,7 +36,7 @@ The [model questionnaire](../loomharness/references/adaptive-team.md#first-team-
 | OpenCode | `question` on clients that support its form. [Tool reference](https://opencode.ai/docs/tools/) |
 | Other clients | Use a native form when available. Otherwise ask through ordinary chat or use `model-choice --interactive` in a terminal. |
 
-Headless callers receive a prompt or confirmation in JSON and resume after collecting the answer. An MCP-only chat without a path to the local board command can use the standalone terminal flow. Native question rendering does not determine whether a client can apply a model to a separate worker session.
+Headless callers receive a prompt or confirmation in JSON and resume after collecting the answer. An MCP-only chat without a path to the local board command can use the standalone terminal flow. The read-only `harness_promotion_check` tool validates the same staging plan and observed live evidence as the terminal check. Native question rendering does not determine whether a client can apply a model to a separate worker session.
 
 ## Long sessions
 

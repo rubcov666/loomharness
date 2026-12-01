@@ -512,12 +512,16 @@ def main(argv=None):
     if args.available and "none" in args.available:
         require(args.available == ["none"], "use --available none by itself")
         args.available = []
+    actor = args.actor_id or hk.session_id()
     if args.cmd == "status":
-        print(json.dumps(read_status(root, args), ensure_ascii=False, separators=(",", ":")))
+        result = read_status(root, args)
+        if hint := team["harness_ns"]["tool_workflow"](root, actor, "team native status"):
+            result["workflow"] = hint
+        print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
         return
     args.native = True
     team["operate"] = operate
-    team["run"](args, args.actor_id or os.environ.get("CODEX_THREAD_ID"))
+    team["run"](args, actor)
 
 
 if __name__ == "__main__":

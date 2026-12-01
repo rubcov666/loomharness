@@ -10,9 +10,11 @@ Package the agreed revision. For accepted changes with different hashes, create 
 
 Record every change from the staging inventory, including changes that stay on staging after a partial release. Save the production target, tested revision, staged IDs, included changes with passing test evidence for that revision, and deferred changes with reasons.
 
-`context.py promotion-check PLAN` verifies that the inventory matches the release plan. Use `delivery --promotion PLAN` to attach the plan to a published delivery job. After deployment, read the running service's revision and obtain positive evidence for every included change. Service availability is one check. The required behavior may also need a focused runtime or installed-artifact check.
+When the reviewed package and running artifact have different identifiers, set `runtime_revision` to the artifact revision from staging. Reference the tested package-to-artifact mapping in `runtime_evidence`. The board still pins the approved package revision.
 
-Use `context.py promotion-check PLAN --live LIVE` to compare with the saved observations. Use `delivered --live-evidence LIVE` to finish a tracked production delivery. Keep the delivery open when a running revision or included check is unconfirmed.
+`context.py promotion-check PLAN` verifies the inventory. MCP clients can use `harness_promotion_check`. For a published production job use `delivery --promotion PLAN`. A `publish` with `--effects service` defaults to production. Set `--environment staging` for a test deployment.
+
+After deployment, read the running service's revision and verify each included change via a focused runtime check, an installed artifact or an equivalent observation. Check that deferred changes are absent or unchanged. Use `context.py promotion-check PLAN --live LIVE` to compare the observations and `delivered --live-evidence LIVE` to finish a tracked production delivery. Keep it open if any required observation is missing or disagrees.
 
 ```json
 {
@@ -30,6 +32,6 @@ Use `context.py promotion-check PLAN --live LIVE` to compare with the saved obse
 }
 ```
 
-The live report uses the same `target`, the observed running `revision`, and `checks` keyed by included change ID. Each check has `status: "passed"` and an `evidence` reference.
+The live report uses the same `target`, the observed running `revision`, a `revision_evidence` reference to the running observation, and `checks` keyed by staged change ID. Included changes need `status: "passed"`. Deferred changes need `status: "absent"` or `"unchanged"`. Each check references live evidence in `evidence`. Report included changes verified in production, deferrals confirmed absent or unchanged, and any discrepancies.
 
 If the external outcome is unknown, keep the job active, inspect the destination and tell the coordinator. Inspect it with `job JOB`. Once cancellation is confirmed the coordinator can run `job-cancel JOB "verified outcome"`. Access grants, hosting rules and service permissions are enforced by the executing tool.

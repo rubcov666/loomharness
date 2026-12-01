@@ -102,6 +102,8 @@ def to_gemini(result):
     """Translate a canonical decision into Gemini CLI's output format.
 
     Antigravity uses the same deny/ask response format."""
+    if result.get("decision") == "block":
+        return {**result, "decision": "deny"}
     specific = result.get("hookSpecificOutput")
     if not specific:
         return result
