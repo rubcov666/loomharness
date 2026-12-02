@@ -125,7 +125,8 @@ def scenario(root):
     stage_proof = root / "stage-check.txt"
     stage_proof.write_text("tested artifact smoke passed\n", encoding="utf-8")
     plan = {"target": "approved folder", "revision": ref, "staged": ["import-fix", "new-scheduler"],
-            "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": stage_proof.name}},
+            "include": {"import-fix": {"revision": ref, "status": "passed", "evidence": stage_proof.name,
+                                       "live_checks": ["ordinary-client", "retry"]}},
             "defer": {}}
     manifest.write_text(json.dumps(plan), encoding="utf-8")
     assert "needs --promotion" in cli(root, "lead", "delivery", a, *req, "--action", "publish",
@@ -146,18 +147,24 @@ def scenario(root):
     done = ("delivered", *args, "destination SHA-256 verified", "--revision", ref)
     assert "needs --live-evidence" in cli(root, "publisher", *done, fail=True)
     live = root / "live.json"
-    live.write_text(json.dumps({"target": "approved folder", "revision": "b"*64, "checks": {}}))
+    wrong = "b" * 64
+    wrong_log = root / "unexpected-runtime.txt"
+    wrong_log.write_text(f"Observed {wrong}\n", encoding="utf-8")
+    live.write_text(json.dumps({"target": "approved folder", "revision": wrong, "revision_evidence": wrong_log.name, "checks": {}}))
     assert "Running revision differs" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    assert cli(root, "lead", "job", args[0])["installation"]["revision"] == wrong
     live.write_text(json.dumps({"target": "approved folder", "revision": ref, "checks": {}}))
     assert "Missing passing live evidence for import-fix" in cli(
         root, "publisher", *done, "--live-evidence", live.name, fail=True)
     assert cli(root, "lead", "job", args[0])["state"] == "active"
     runtime = root / "runtime-check.txt"
-    runtime.write_text(f"Installed file SHA-256 {ref}\nImport passed\nScheduler absent\n", encoding="utf-8")
+    runtime.write_text(f"Installed file SHA-256 {ref}\nImport passed\nScheduler absent\nRetry passed\n", encoding="utf-8")
     import_check = {"path": runtime.name, "line": 2, "contains": "Import passed"}
     final_evidence = {"target": "approved folder", "revision": ref, "revision_evidence": runtime.name,
                       "checks": {"import-fix": {"status": "passed", "evidence": import_check}}}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    observed = cli(root, "publisher", "installed", *args, "--live-evidence", live.name)["installation"]
+    assert observed["revision"] == ref and observed["status"] == "verification_open"
     assert "deferred change new-scheduler" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
     final_evidence["checks"]["new-scheduler"] = {"status": "present", "evidence": "staged class is present"}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
@@ -166,13 +173,33 @@ def scenario(root):
     assert cli(root, "lead", "job", args[0])["state"] == "active"
     final_evidence["checks"]["new-scheduler"] = {"status": "absent", "evidence": {
         "path": runtime.name, "line": 3, "contains": "Scheduler absent"}}
+    checks = final_evidence["checks"]["import-fix"]["observations"] = {
+        "ordinary-client": {"status": "passed", "evidence": import_check},
+        "retry": {"status": "failed", "note": "The client displayed the row twice"}}
+    live.write_text(json.dumps(final_evidence), encoding="utf-8")
+    assert "import-fix/retry" in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
+    failed = cli(root, "lead", "job", args[0])["installation"]
+    assert failed["revision"] == ref and "displayed the row twice" in failed["verification_error"]
+    stopped = cli(root, "lead", "job-cancel", args[0], "Retry requires another run")
+    assert stopped["state"] == "verification_open" and stopped["installation"] == failed
+    pending = cli(root, "lead", "plan")
+    assert not pending["service_jobs"] and pending["delivery_verification"] == [
+        {"job": args[0], "revision": ref, "status": "verification_open"}]
+    next_job = cli(root, "lead", "delivery", a, "--revision", ref, "--target", "repair preparation", "--action", "prepare")
+    assert "finish the current delivery" in cli(root, "publisher", "job-claim", *args, fail=True)
+    cli(root, "lead", "job-cancel", next_job["brief"]["job"], "No preparation started")
+    assert Path(cli(root, "publisher", "job-claim", *args)["scratch_path"]).is_dir()
+    checks["retry"] = {"status": "passed", "evidence": {"path": runtime.name, "line": 4, "contains": "Retry passed"}}
     live.write_text(json.dumps(final_evidence), encoding="utf-8")
     stage_proof.unlink()
     assert stage_proof.name in cli(root, "publisher", *done, "--live-evidence", live.name, fail=True)
     stage_proof.write_text("tested artifact smoke passed\n", encoding="utf-8")
     cli(root, "publisher", *done, "--live-evidence", live.name)
-    receipt = cli(root, "lead", "job", args[0])["live_evidence"]
+    job = cli(root, "lead", "job", args[0])
+    assert job["installation"]["status"] == "verified" and "verification_error" not in job["installation"]
+    receipt = job["live_evidence"]
     assert receipt["verified"] == {"import-fix": import_check}
+    assert receipt["observations"]["import-fix"]["retry"] == checks["retry"]["evidence"]
     assert receipt["deferred"]["new-scheduler"]["status"] == "absent"
     cli(root, "lead", "delivery", a, *req, *release_args, fail=True)
     assert not (root / ".git").exists()

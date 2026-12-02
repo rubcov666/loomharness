@@ -11,7 +11,7 @@
 
 Use the project's `.loomharness/tmp` for disposable files. From the project root, run `context.py scratch run -- COMMAND [ARG ...]` or `./loom context scratch run -- COMMAND [ARG ...]` when the workspace launcher is available. The process receives its own temporary directory through `LOOMHARNESS_SCRATCH` and the standard temporary-directory variables. Cleanup runs when the command ends.
 
-For work across several commands, run `context.py scratch open` and use the returned path. Use `context.py scratch clean TOKEN` when you finish. A worker or service agent uses the scratch command returned at claim. From a subdirectory or worktree, pass the board root with `context.py scratch --project ROOT` before the action. A successful submission, completed verdict or delivery clears that assignment's scratch. A headless worker's scratch is cleared at process exit. Store source changes, durable evidence, accepted packages and rollback files outside scratch. Reconcile any cleanup error using the recorded token.
+For a card or service job, use the absolute `scratch_path` returned by `claim` or `job-claim`. Repeating a valid claim returns the same directory. For standalone work across several commands, use `context.py scratch open` and then `context.py scratch clean TOKEN` when finished. From a subdirectory or worktree, pass the project root using `context.py scratch --project ROOT` before the action. A successful submission, completed verdict or delivery clears the assignment's scratch. A headless worker's scratch is cleared at process exit. Store source changes, durable evidence, accepted packages and rollback files outside scratch.
 
 ## Background commands and batches
 
