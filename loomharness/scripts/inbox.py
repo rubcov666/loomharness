@@ -35,6 +35,8 @@ def actions(db, project, plan, initiative, pressure=None):
     state = {"paused": bool(project["paused"]), "slots": project["slots"], "counts": dict(counts),
              "workers": workers, "dispatch": ready["dispatch"], "review_ready": review, "service_jobs": services,
              "milestone": milestone, "owner_decision": decision}
+    if deliveries := ready.get("delivery_verification"):
+        state["delivery_verification"] = deliveries
     if pressure and (pressure["level"] == "critical" or (pressure["level"] == "elevated" and (workers or services))):
         if state["dispatch"] or state["review_ready"]:
             state.update(dispatch=[], review_ready=[], resources=pressure)
@@ -66,6 +68,8 @@ def coordinator_next(state, revisions, prep):
         if prep:
             return {"action": "prepare", "step": prep}
         return {"action": "wait"}
+    if deliveries := state.get("delivery_verification"):
+        return {"action": "verify_delivery", "jobs": [entry["job"] for entry in deliveries]}
     return {"action": "reconcile"}
 
 

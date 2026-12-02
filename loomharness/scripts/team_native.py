@@ -28,7 +28,7 @@ WORK_ROLES = professions["WORKERS"]
 COORDINATOR_ROLE = professions["COORDINATOR"]
 SERVICE_ROLES = professions["SERVICE"]
 original_operate = team["operate"]
-service_actions = {"job-bind", "job-claim", "verdict", "verdicts", "delivered", "job"}
+service_actions = {"job-bind", "job-claim", "verdict", "verdicts", "installed", "delivered", "job"}
 
 
 def require(value, message):
@@ -256,6 +256,7 @@ def next_coordinator_action(db, root, project, state, prep):
         "service_jobs": plan.get("service_jobs", ()),
         "dispatch": dispatch,
         "workers": state["workers"],
+        "delivery_verification": state.get("delivery_verification"),
     }
     action = hk.load("inbox")["coordinator_next"](next_state, reviews, prep)
     if (action["action"] in {"wait", "reconcile"} and "resources" in state
@@ -282,6 +283,8 @@ def status_snapshot(db, project, ids, stopped, prep=None, pressure=None):
             state["jobs"] = [list(r) for r in db.execute(f"""SELECT j.id,j.kind,j.state,{owner}
                 FROM jobs j LEFT JOIN chats c ON c.slot='service/'||j.kind {join}
                 WHERE j.state IN ('offered','active') ORDER BY j.id""")]
+            if deliveries := flow["pending_installations"](db):
+                state["delivery_verification"] = deliveries
         if ids:
             available = "s.revision" if flow["enabled"](db) else "NULL"
             join = "LEFT JOIN submissions s ON s.task=t.id" if available != "NULL" else ""
@@ -351,23 +354,17 @@ def native_service(db, root, args, actor, lead, job, owner):
         return {"job": args.id, "thread": args.thread}
     require(owner and owner == actor and not lead, "only the bound subagent can act on this job")
     if args.cmd == "job-claim":
-        if job["state"] == "offered":
-            if job["kind"] == "delivery":
-                flow["verify_job_files"](db, root, job)
-            db.execute("UPDATE jobs SET state='active' WHERE id=?", (args.id,))
-        else:
-            require(job["state"] == "active", "service job is closed")
+        if job["state"] == "verification_open":
+            require(not agent_is_busy(db, actor), "finish the current assignment before resuming verification")
+        flow["claim_service"](db, root, job)
         return {"job": args.id, "thread": owner, "state": "active"}
     if args.cmd in {"verdict", "verdicts"}:
         require(job["state"] in {"active", "approved", "changes", "mixed"}, "claim service job first")
         return flow["record_verdicts"](db, root, job, args)
+    if args.cmd == "installed":
+        return flow["record_installation"](db, root, job, args)
     require(job["kind"] == "delivery" and job["revision"] == args.revision, "invalid delivery revision")
-    if job["state"] != "done":
-        require(job["state"] == "active", "claim delivery job first")
-        return flow["complete_delivery"](db, root, job, args)
-    else:
-        require(job["note"] == args.note, "a different delivery result was recorded")
-    return {"job": args.id, "state": "done"}
+    return flow["complete_delivery"](db, root, job, args)
 
 
 def operate(db, root, args, actor):

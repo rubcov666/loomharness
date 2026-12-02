@@ -249,6 +249,8 @@ def plan(db, p, ready_only, *, with_offers=False):
         result["review_ready"] = flow["ready_reviews"](db, p)
         result["service_jobs"] = [dict(r) for r in db.execute(
             "SELECT id,kind,state FROM jobs WHERE state IN ('offered','active') ORDER BY id")]
+        if deliveries := flow["pending_installations"](db):
+            result["delivery_verification"] = deliveries
         for job in result["service_jobs"]:
             if job["kind"] == "review" and (run := queue["current"](db,job["id"])):
                 job["test"] = run
@@ -479,7 +481,7 @@ def operate(db, root, a, actor):
             db.execute("INSERT INTO lead_handoffs(previous,successor,at) VALUES(?,?,?)", (actor, a.thread, time.time()))
             db.execute("UPDATE project SET lead=? WHERE id=1", (a.thread,))
         return {"previousLeadThreadId": actor, "leadThreadId": a.thread}
-    services = {"review", "delivery", "job", "job-bind", "job-claim", "job-cancel", "verdict", "verdicts", "delivered", "roster",
+    services = {"review", "delivery", "job", "job-bind", "job-claim", "job-cancel", "verdict", "verdicts", "installed", "delivered", "roster",
                 "review-side", "review-interrupt"}
     if a.cmd == "model-status":
         require(lead,"coordinator required")
@@ -568,7 +570,8 @@ def operate(db, root, a, actor):
         if not owner:
             db.execute("INSERT INTO chats VALUES(?,?)", (task["slot"], a.thread))
     elif a.cmd == "claim":
-        require(not lead and task["state"] == "reserved" and task["ticket"] == a.ticket, "invalid assignment")
+        require(not lead and task["state"] in ("reserved", "working") and task["ticket"] == a.ticket, "invalid assignment")
+        require(task["state"] == "reserved" or owner, "assigned worker is missing")
         require(not owner or owner[0] == actor, "assigned to another chat")
         if not owner:
             db.execute("INSERT INTO chats VALUES(?,?)", (task["slot"], actor))
@@ -776,6 +779,13 @@ def run(a, actor, *, stdout=None, stderr=None):
         else:
             require(a.cmd == "git-choice", "no team board for this project")
             result = flow["save_git"](db, root, a)
+        if a.cmd in ("claim", "job-claim"):
+            try:
+                result["scratch_path"] = str(hk.load("scratch")["open_scratch"](root, a.ticket))
+            except (OSError, ValueError) as error:
+                result["scratch_error"] = str(error)
+    if a.cmd == "delivered" and (error := result.get("verification_error")):
+        raise ValueError(error)
     # A coordinator can shorten the brief. Also deliver the handoff rule to the actual assignee.
     if a.cmd in ("dispatch", "review", "delivery") and "brief" in result:
         result["brief"]["on_blocker"] = ON_BLOCKER

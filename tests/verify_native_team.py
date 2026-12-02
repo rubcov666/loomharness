@@ -39,6 +39,7 @@ def main():
         def submit(task, ticket, actor, artifact=None, quick=True):
             claim = call("claim", task, ticket, actor=actor)
             assert claim["scratch"] == f"context.py scratch open {ticket}"
+            assert Path(claim["scratch_path"]).is_dir()
             if artifact is None:
                 artifact = project / f"report-{task}.txt"
                 artifact.write_text(f"Evidence for {task}", encoding="utf-8")
@@ -100,9 +101,12 @@ def main():
         call("dispatch", second, "--agent-role", "designer", "--available", "none",
              "--third-slot", "Separate resource requested", error="already assigned")
         assert call("status")["slots"]["active"] == 2
-        scratch_cmd = [sys.executable, "-I", "-B", str(TEAM.with_name("context.py")), "scratch", "open"]
-        private, occupied = (Path(json.loads(subprocess.check_output([*scratch_cmd, key], cwd=project,
-                                  text=True))["path"]) for key in (ticket, test["brief"]["ticket"]))
+        private = Path(call("claim", first, ticket, actor=designer)["scratch_path"])
+        tester, test_ticket = "/root/tester", test["brief"]["ticket"]
+        call("bind", testing, test_ticket, tester)
+        occupied = Path(call("claim", testing, test_ticket, actor=tester)["scratch_path"])
+        assert private.parent == occupied.parent == project.resolve() / ".loomharness" / "tmp"
+        assert private != occupied
         (private / "candidate.tmp").touch()
         (occupied / "another-agent.tmp").touch()
         first_revision = submit(first, ticket, designer)
@@ -159,7 +163,9 @@ def main():
         delivery = release["brief"]
         publisher = "/root/release"
         call("job-bind", delivery["job"], delivery["ticket"], publisher)
-        call("job-claim", delivery["job"], delivery["ticket"], actor=publisher)
+        publisher_claim = call("job-claim", delivery["job"], delivery["ticket"], actor=publisher)
+        release_scratch = Path(publisher_claim["scratch_path"])
+        assert release_scratch.is_dir()
         finish = ("delivered", delivery["job"], delivery["ticket"], "confirmed at target", "--revision", first_revision)
         call(*finish, actor=publisher, error="needs --live-evidence")
         live = project / "live.json"
@@ -172,8 +178,14 @@ def main():
                        "style": {"status": "unchanged", "evidence": {
                            "path": runtime.name, "line": 3, "contains": "Style unchanged"}}},
         }), encoding="utf-8")
-        assert call(*finish, "--live-evidence", live.name, actor=publisher)["state"] == "done"
-        assert call(*finish, actor=publisher)["state"] == "done"
+        observed = call("installed", delivery["job"], delivery["ticket"], "--live-evidence", live.name, actor=publisher)
+        assert observed["installation"]["status"] == "verification_open"
+        assert call("status")["delivery_verification"] == [
+            {"job": delivery["job"], "revision": first_revision, "status": "verification_open"}]
+        completed = call(*finish, "--live-evidence", live.name, actor=publisher)
+        assert completed["state"] == "done" and completed["installation"]["status"] == "verified"
+        assert completed["scratch_cleaned"] and not release_scratch.exists()
+        assert call(*finish, actor=publisher)["installation"] == completed["installation"]
 
         candidate = project / "shared-candidate.txt"
         candidate.write_text("The same candidate has two acceptance criteria", encoding="utf-8")

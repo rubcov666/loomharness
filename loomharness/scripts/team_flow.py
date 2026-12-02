@@ -111,20 +111,105 @@ def promotion_record(db, job_id):
     return db.execute("SELECT plan,live FROM delivery_promotions WHERE job=?", (job_id,)).fetchone()
 
 
+def installation_record(db, job_id):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_installations'").fetchone():
+        return None
+    row = db.execute("SELECT receipt FROM delivery_installations WHERE job=?", (job_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def pending_installations(db):
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='delivery_installations'").fetchone():
+        return []
+    return [{"job": jid, "revision": json.loads(receipt)["revision"], "status": "verification_open"}
+            for jid, receipt in db.execute("""SELECT i.job,i.receipt FROM delivery_installations i
+                JOIN jobs j ON i.job=j.id WHERE j.state!='done' ORDER BY i.job""")]
+
+
+def save_installation(db, job_id, observation, *, error=None, verified=False):
+    db.execute("""CREATE TABLE IF NOT EXISTS delivery_installations (
+        job INTEGER PRIMARY KEY REFERENCES jobs(id), receipt TEXT NOT NULL)""")
+    receipt = dict(observation, status="verified" if verified else "verification_open")
+    if error is not None:
+        receipt["verification_error"] = error
+    elif not verified:
+        previous = installation_record(db, job_id)
+        if previous and previous["revision"] == observation["revision"] and "verification_error" in previous:
+            receipt["verification_error"] = previous["verification_error"]
+    db.execute("INSERT OR REPLACE INTO delivery_installations VALUES(?,?)", (job_id, json.dumps(receipt)))
+    return receipt
+
+
+def live_report(root, file):
+    path = root / file
+    is_temporary = hk.load("scratch")["is_temporary"]
+    check(not (is_temporary(path) or is_temporary(path.resolve())), "save the live report outside .loomharness/tmp")
+    return hk.load("build_check")["object_from"](path), hk.load("evidence")["Evidence"](root, exclude=(path,))
+
+
+def record_installation(db, root, job, args):
+    check(job["kind"] == "delivery" and job["action"] == "publish", "expected a publish job")
+    check(job["state"] == "active", "claim delivery job first")
+    live, proof = live_report(root, args.live_evidence)
+    observed = hk.load("promotion")["observe"](live, job["target"], proof)
+    receipt = save_installation(db, job["id"], observed)
+    return {"job": job["id"], "state": job["state"], "installation": receipt}
+
+
 def complete_delivery(db, root, job, args):
-    verify_job_files(db, root, job)
-    promotion = promotion_record(db, job["id"])
+    jid = job["id"]
+    check(job["state"] in ("active", "done"), "claim delivery job first")
+    if job["state"] == "done":
+        check(job["note"] == args.note, "a different delivery result was recorded")
+        installation = installation_record(db, jid)
+        return {"job": jid, "state": "done", **({"installation": installation} if installation else {})}
+    promotion = promotion_record(db, jid)
     live = getattr(args, "live_evidence", None)
-    if promotion:
-        check(live, "production delivery needs --live-evidence")
-        path = root / live
-        proof = hk.load("evidence")["Evidence"](root, exclude=(path,))
-        verified = hk.load("promotion")["verify_live"](json.loads(promotion["plan"]), path, proof=proof)
-        db.execute("UPDATE delivery_promotions SET live=? WHERE job=?", (json.dumps(verified), job["id"]))
+    check(live or not promotion, "production delivery needs --live-evidence")
+    check(live or not installation_record(db, jid), "observed installation needs --live-evidence to close")
+    result = {"job": jid, "state": "done"}
+    if live:
+        check(job["action"] == "publish", "live evidence requires a publish job")
+        report, proof = live_report(root, live)
+        records = hk.load("promotion")
+        observe = records["observe"]
+        try:
+            verify_job_files(db, root, job)
+            if promotion:
+                verified = records["check_live"](json.loads(promotion["plan"]), report, proof)
+                observation = {k: verified[k] for k in ("target", "revision", "revision_evidence")}
+            else:
+                observation = observe(report, job["target"], proof)
+                check(observation["revision"] == job["revision"], "Running revision differs from the tested candidate.")
+        except (ValueError, OSError) as error:
+            # Valid runtime observation survives even when feature acceptance fails.
+            try:
+                observation = observe(report, job["target"], proof)
+            except (ValueError, OSError):
+                raise error from None
+            save_installation(db, jid, observation, error=str(error))
+            return {"job": jid, "state": "active", "verification_error": str(error)}
+        if promotion:
+            db.execute("UPDATE delivery_promotions SET live=? WHERE job=?", (json.dumps(verified), jid))
+        result["installation"] = save_installation(db, jid, observation, verified=True)
     else:
-        check(not live, "live evidence requires a saved promotion plan")
-    db.execute("UPDATE jobs SET state='done',note=? WHERE id=?", (args.note, job["id"]))
-    return {"job": job["id"], "state": "done"}
+        verify_job_files(db, root, job)
+    db.execute("UPDATE jobs SET state='done',note=? WHERE id=?", (args.note, jid))
+    return result
+
+
+def claim_service(db, root, job):
+    state = job["state"]
+    check(state in ("offered", "active", "verification_open"), "service assignment no longer available")
+    if state == "active":
+        return
+    if job["kind"] == "delivery":
+        if state == "verification_open":
+            check(not db.execute(
+                "SELECT 1 FROM jobs WHERE kind='delivery' AND state IN ('offered','active')").fetchone(),
+                "finish the current delivery before resuming verification")
+        verify_job_files(db, root, job)
+    db.execute("UPDATE jobs SET state='active' WHERE id=?", (job["id"],))
 
 
 def has_review_items(db):
@@ -169,10 +254,10 @@ def add_commands(cmds, text):
     delivery.add_argument("--promotion", type=Path, help="staged change inventory for a production deployment")
     delivery.add_argument("--environment", choices=("staging", "production"),
                           help="service publishes default to production; set staging for a test deployment")
-    for name in ("job", "job-bind", "job-claim", "verdict", "verdicts", "delivered", "job-cancel"):
+    for name in ("job", "job-bind", "job-claim", "verdict", "verdicts", "installed", "delivered", "job-cancel"):
         parser = cmds.add_parser(name)
         parser.add_argument("id", type=int)
-        if name in ("job-bind", "job-claim", "verdict", "verdicts", "delivered"):
+        if name in ("job-bind", "job-claim", "verdict", "verdicts", "installed", "delivered"):
             parser.add_argument("ticket", type=text)
         if name == "job-bind":
             parser.add_argument("thread", type=text)
@@ -183,8 +268,9 @@ def add_commands(cmds, text):
             parser.add_argument("file", type=Path, help="JSON verdicts, or - for stdin")
         if name in ("verdict", "delivered"):
             parser.add_argument("--revision", type=revision, required=True)
-        if name == "delivered":
-            parser.add_argument("--live-evidence", type=Path, help="evidence from the running production deployment")
+        if name in ("installed", "delivered"):
+            parser.add_argument("--live-evidence", type=Path, required=name == "installed",
+                                help="observation from the actual destination")
         if name in ("verdict", "delivered", "job-cancel"):
             parser.add_argument("note", type=text)
 
@@ -250,6 +336,8 @@ def job_info(db, job, lead):
         record["promotion"] = json.loads(promotion["plan"])
         if promotion["live"]:
             record["live_evidence"] = json.loads(promotion["live"])
+    if job["kind"] == "delivery" and (installation := installation_record(db, job["id"])):
+        record["installation"] = installation
     return record
 
 
@@ -445,8 +533,10 @@ def service(db, p, root, a, actor):
         check(lead and job["state"] in ("offered","active"), "only the coordinator can reconcile an outstanding job")
         run = queue["current"](db,a.id)
         check(not run or run["status"]!="running","reconcile the background test before cancellation")
-        db.execute("UPDATE jobs SET state='cancelled',note=? WHERE id=?", (a.note,a.id))
-        return {"job": a.id, "state": "cancelled"}
+        installation = installation_record(db, a.id) if job["kind"] == "delivery" else None
+        state = "verification_open" if installation else "cancelled"
+        db.execute("UPDATE jobs SET state=?,note=? WHERE id=?", (state,a.note,a.id))
+        return {"job": a.id, "state": state, **({"installation": installation} if installation else {})}
     check(job["ticket"] == a.ticket, "stale service assignment")
     slot = STAGES[job["kind"]]
     owner = db.execute("SELECT thread FROM chats WHERE slot=?", (slot,)).fetchone()
@@ -464,13 +554,12 @@ def service(db, p, root, a, actor):
         check(lead if bind else not lead, "wrong actor for service assignment")
         who = a.thread if bind else actor
         check(who != p["lead"] and (not owner or owner[0] == who), "different service owner")
-        check(job["state"] == "offered" or (bind and owner), "service assignment no longer available")
+        check(job["state"] == "offered" or owner, "service assignment no longer available")
+        if not bind:
+            claim_service(db, root, job)
         if not owner:
             db.execute("INSERT INTO chats VALUES(?,?)", (slot, who))
         if not bind:
-            if job["kind"] == "delivery":
-                verify_job_files(db, root, job)
-            db.execute("UPDATE jobs SET state='active' WHERE id=?", (a.id,))
             if job["kind"] == "review":
                 return {"job": a.id, "thread": who,
                         "background_test": "For a long check, run review-test JOB TICKET CARD -- PROGRAM ARGS. You can take one short independent card in the same job while it runs."}
@@ -479,7 +568,8 @@ def service(db, p, root, a, actor):
     if a.cmd in ("verdict", "verdicts"):
         ensure_review_items(db)
         return record_verdicts(db, root, job, a)
-    check(job["state"] == "active", "claim service job first")
+    if a.cmd == "installed":
+        return record_installation(db, root, job, a)
     check(job["revision"] == a.revision, "candidate changed; review the new version")
     check(a.cmd == "delivered" and job["kind"] == "delivery", "expected delivery job")
     return complete_delivery(db, root, job, a)
