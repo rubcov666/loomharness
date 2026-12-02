@@ -83,6 +83,7 @@ def main():
         assert route["taskName"] == "designer" and route["operation"] == "spawn_agent"
         assert route["model"] == "example-current" and route["thinking"] == "high"
         assert route["brief"]["profession"]["role"] == "designer"
+        assert "baseline or time window of a target" in route["brief"]["on_blocker"]
         assert "options and a recommendation before dependent edits" in route["brief"]["on_blocker"]
         designer = "/root/designer"
         ticket = route["brief"]["ticket"]

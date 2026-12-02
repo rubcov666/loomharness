@@ -1,6 +1,6 @@
 # LoomHarness
 
-**English** · [Русский](SIMPLE.md) · Version **1.6.0**
+**English** · [Русский](SIMPLE.md) · Version **1.6.1**
 
 LoomHarness helps AI assistants save tokens on any type of task, from coding and research to working with documents and data. It selects relevant content from files, logs and tables locally while keeping the full source available. It also helps reuse previous checks and organize work across agents. For larger tasks, the coordinator acts as product manager and reuses agents by role.
 
