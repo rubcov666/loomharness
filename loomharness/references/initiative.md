@@ -30,6 +30,8 @@ After surveys and selected work are accepted, check the milestone criterion and 
 
 For a material choice in an ordinary chat, do a short read-only check, choose the affected files or directory, and record the pending choice.
 
+Check what the owner has agreed and what the implementation still depends on. A percentage target can leave the reference quantity and observation window open. If viable definitions change the outcome, compare them on the same evidence, state the expected effect of each, recommend one and ask for the owner's choice.
+
 ```sh
 harness.py decision hold "Which price policy should we use?" --scope src/pricing --options A B --recommend A
 ```

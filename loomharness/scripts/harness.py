@@ -54,7 +54,8 @@ DIRECT_CHOICES = {
 }
 ANSWERS = {"да": True, "нет": False, "yes": True, "no": False}
 WORKER_DECISIONS = (
-    "Check assumptions against project evidence. Send unresolved material choices to the coordinator with viable "
+    "Check assumptions against project evidence, including the baseline or time window of a target. "
+    "Send unresolved material choices to the coordinator with viable "
     "options and a recommendation before dependent edits. Include the tradeoffs and wait for the owner's choice. "
     "Continue independent work."
 )

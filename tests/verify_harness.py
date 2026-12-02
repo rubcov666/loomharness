@@ -135,6 +135,7 @@ with tempfile.TemporaryDirectory() as fixture:
     assert withheld["permissionDecision"] == "deny"
     live_hint = withheld["permissionDecisionReason"]
     assert f"LoomHarness {version} workflow." in live_hint
+    assert "unspecified baseline or time window for a target" in live_hint
     assert "wait for the user's explicit choice before dependent edits" in live_hint
     assert event("PreToolUse", **live_edit) is None
     assert event("UserPromptSubmit", session="live-edit", prompt="Continue") is None
