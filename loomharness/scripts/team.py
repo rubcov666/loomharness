@@ -781,6 +781,14 @@ def run(a, actor, *, stdout=None, stderr=None):
         result["brief"]["on_blocker"] = ON_BLOCKER
     elif a.cmd in ("claim", "job-claim"):
         result["on_blocker"] = ON_BLOCKER
+        result["scratch"] = f"context.py scratch open {a.ticket}"
+    if (a.cmd in ("submit", "delivered")
+            or a.cmd in ("verdict", "verdicts") and result["state"] in ("approved", "changes", "mixed")):
+        try:
+            if hk.load("scratch")["clean"](root, a.ticket):
+                result["scratch_cleaned"] = True
+        except (OSError, ValueError) as error:
+            result["scratch_cleanup_error"] = str(error)
     print(json.dumps(result, ensure_ascii=False, separators=(",", ":")), file=stdout)
 
 

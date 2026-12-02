@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import stat
 
+from scratch import is_temporary
+
 
 SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 
@@ -32,7 +34,10 @@ class Evidence:
             raise ValueError("Evidence contains needs nonempty text.")
         digest = digest.lower() if digest else None
         try:
-            path = (self.root / name).resolve(strict=True)
+            source = self.root / name
+            path = source.resolve(strict=True)
+            if is_temporary(source) or is_temporary(path):
+                raise ValueError(f"Save durable evidence outside .loomharness/tmp: {name}")
             info = path.stat()
             if path in self.exclude:
                 raise ValueError(f"Evidence cannot refer to its own declaration: {name}")

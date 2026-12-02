@@ -11,7 +11,13 @@ import time
 
 
 SCRIPTS = Path(os.environ.get("LOOMHARNESS_REPO", Path(__file__).resolve().parents[1])) / "loomharness" / "scripts"
-FAKE_CLAUDE = """import json, sys
+FAKE_CLAUDE = """import json, os, sys
+from pathlib import Path
+scratch = Path(os.environ["LOOMHARNESS_SCRATCH"])
+assert scratch.parent == Path.cwd() / ".loomharness" / "tmp"
+assert all(os.environ[k] == str(scratch) for k in ("TMPDIR", "TMP", "TEMP"))
+(scratch / "draft.tmp").touch()
+print("SCRATCH_WAS:" + str(scratch), file=sys.stderr)
 prompt = sys.argv[sys.argv.index("-p") + 1]
 print(json.dumps({"result": "done", "total_cost_usd": 0.01,
                   "usage": {"claude-sonnet": {"input_tokens": 10, "output_tokens": 5}}}))
@@ -120,6 +126,8 @@ with tempfile.TemporaryDirectory() as folder:
     assert report["ok"] and report["cli"] == "claude"
     assert report["usage"]["cost_usd"] == 0.01
     text = Path(report["log"]).read_text(encoding="utf8")
+    scratch = next(Path(line.partition(":")[2]) for line in text.splitlines() if line.startswith("SCRATCH_WAS:"))
+    assert scratch.parent.is_dir() and not scratch.exists()
     assert "Fix import" in text and "PROMPT_WAS:" in text and "tests pass" in text
     assert "Found a legacy CSV header" in text and "Compared with the source file" in text
     assert "Detailed parsing notes" not in text and "To load a dependency in full" in text

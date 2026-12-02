@@ -119,6 +119,7 @@ def card_prompt(card, project, brief_deps, reply_language=None, *, analysis=Fals
         parts.append("Read sources and write only the assigned report. Send decisions to the coordinator.")
     else:
         parts.append("Work in the project within the write scope. Summarize changes, checks, and remaining risks.")
+    parts.append("Use LOOMHARNESS_SCRATCH for temporary files. Save results and evidence outside it before exiting.")
     professions = hk.load("professions")
     role = professions["worker"](Path(project), card["role"], analysis=analysis)
     parts.append(f"{role}: {professions['guidance'](Path(project), role)}")
@@ -176,15 +177,17 @@ def run_card(a):
     else:
         popen_kw["start_new_session"] = True
     start = time.time()
-    proc = subprocess.Popen(command, **popen_kw)
-    try:
-        raw_out, raw_err = proc.communicate(timeout=a.timeout)
-        status = proc.returncode
-    except subprocess.TimeoutExpired:
-        kill_tree(proc)
-        raw_out, raw_err = proc.communicate()
-        status = 124
-        raw_err += f"\nTIMEOUT after {a.timeout}s (process tree terminated)".encode()
+    scratch = hk.load("scratch")
+    with scratch["temporary"](root) as path:
+        proc = subprocess.Popen(command, env=scratch["environment"](path), **popen_kw)
+        try:
+            raw_out, raw_err = proc.communicate(timeout=a.timeout)
+            status = proc.returncode
+        except subprocess.TimeoutExpired:
+            kill_tree(proc)
+            raw_out, raw_err = proc.communicate()
+            status = 124
+            raw_err += f"\nTIMEOUT after {a.timeout}s (process tree terminated)".encode()
     seconds = round(time.time() - start, 3)
     out, err = decode_cli(raw_out), decode_cli(raw_err)
     with log_path.open("w", encoding="utf8") as handle:
