@@ -37,7 +37,8 @@ def main():
                         "--resource", area, "--hours", "0.5", *options)["id"]
 
         def submit(task, ticket, actor, artifact=None, quick=True):
-            call("claim", task, ticket, actor=actor)
+            claim = call("claim", task, ticket, actor=actor)
+            assert claim["scratch"] == f"context.py scratch open {ticket}"
             if artifact is None:
                 artifact = project / f"report-{task}.txt"
                 artifact.write_text(f"Evidence for {task}", encoding="utf-8")
@@ -99,7 +100,13 @@ def main():
         call("dispatch", second, "--agent-role", "designer", "--available", "none",
              "--third-slot", "Separate resource requested", error="already assigned")
         assert call("status")["slots"]["active"] == 2
+        scratch_cmd = [sys.executable, "-I", "-B", str(TEAM.with_name("context.py")), "scratch", "open"]
+        private, occupied = (Path(json.loads(subprocess.check_output([*scratch_cmd, key], cwd=project,
+                                  text=True))["path"]) for key in (ticket, test["brief"]["ticket"]))
+        (private / "candidate.tmp").touch()
+        (occupied / "another-agent.tmp").touch()
         first_revision = submit(first, ticket, designer)
+        assert not private.exists() and (occupied / "another-agent.tmp").is_file()
         continued = call("dispatch", second, "--available", designer)
         assert continued["operation"] == "send_input" and continued["threadId"] == designer
         assert "profession" not in continued["brief"]

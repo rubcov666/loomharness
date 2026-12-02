@@ -490,11 +490,15 @@ def reuse_result(args):
 
 
 def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import scratch
+
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     run = sub.add_parser("run", help="Run a command and save its full log.")
     run.add_argument("--log", required=True, help="A new file in an existing directory.")
     run.add_argument("argv", nargs=argparse.REMAINDER)
+    scratch.arguments(sub)
     sub.add_parser("audit", help="Audit instructions and MCP configuration for this directory.")
     reuse = sub.add_parser("reuse", help="Compare inputs and saved local results of any format.")
     reuse.add_argument("--record", required=True, type=Path)
@@ -542,22 +546,21 @@ def main():
     resources_parser.add_argument("--ssh-config", type=Path, help="OpenSSH configuration for that alias")
     args = parser.parse_args()
     cwd = Path.cwd().resolve()
+    if args.action == "scratch":
+        return scratch.command(cwd, args)
     session = os.environ.get("LOOMHARNESS_SESSION_ID") or os.environ.get("CODEX_THREAD_ID")
     if session and args.action in ("start", "batch", "run"):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         from harness import tool_workflow
 
         if hint := tool_workflow(cwd, session, "context " + args.action):
             print(hint, file=sys.stderr, flush=True)
     if args.action == "resources":
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import resources
 
         report = resources.assess(cwd, windows_host=args.windows_host, ssh_config=args.ssh_config)
         print(json.dumps(report, separators=(",", ":")))
         return 0
     if args.action in ("start", "status", "wait", "batch"):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import sqlite3
         import run_jobs
 
@@ -566,7 +569,6 @@ def main():
         except sqlite3.Error as error:
             sys.exit(str(error))
     if args.action in ("symbol", "build-check", "promotion-check"):
-        sys.path.insert(0, str(Path(__file__).resolve().parent))
         import hk
         if args.action == "promotion-check":
             print(json.dumps(hk.load("promotion")["check"](args.plan, args.live), ensure_ascii=False, separators=(",", ":")))

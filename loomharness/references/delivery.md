@@ -16,6 +16,8 @@ When the reviewed package and running artifact have different identifiers, set `
 
 After deployment, read the running service's revision and verify each included change via a focused runtime check, an installed artifact or an equivalent observation. Check that deferred changes are absent or unchanged. Use `context.py promotion-check PLAN --live LIVE` to compare the observations and `delivered --live-evidence LIVE` to finish a tracked production delivery. Keep it open if any required observation is missing or disagrees.
 
+After rollback, record the recovered revision and the recovery check separately from the original acceptance criteria. Leave unmet criteria open in `harness.py notes`. Continue authorized work on a fix. When the remaining paths require an owner decision, present the options and ask before closing with the fallback. Check conditional requests against their stated conditions and record the actual outcome.
+
 ```json
 {
   "target": "production",

@@ -97,6 +97,39 @@ def verify_run(cwd):
            ("wrong cents", "unknown currency", "no provider", "failures=1", "errors=1", "skipped=1")), real
 
 
+def verify_scratch(cwd):
+    a = json.loads(invoke(cwd, "scratch", "open").stdout)
+    ticket = "a" * 20
+    worktree = cwd / "worker checkout"
+    worktree.mkdir()
+    b = json.loads(invoke(worktree, "scratch", "--project", str(cwd), "open", ticket).stdout)
+    assert json.loads(invoke(cwd, "scratch", "open", ticket).stdout) == b
+    one, two = Path(a["path"]), Path(b["path"])
+    assert one != two and one.parent == two.parent == cwd.resolve() / ".loomharness" / "tmp"
+    keep = cwd / "evidence.log"
+    keep.write_text("verified output", encoding="utf-8")
+    (one / "temporary.txt").write_text("discard", encoding="utf-8")
+    (two / "in-flight.txt").write_text("another assignment", encoding="utf-8")
+    unrelated = one.parent / ("b" * 32)
+    unrelated.mkdir()
+    assert invoke(cwd, "scratch", "clean", unrelated.name).returncode
+    assert invoke(cwd, "scratch", "clean", "../evidence.log").returncode
+    try:
+        (one / "linked.log").symlink_to(keep)
+    except OSError:
+        if os.name != "nt":
+            raise
+    assert json.loads(invoke(cwd, "scratch", "clean", a["token"]).stdout)["removed"]
+    assert not one.exists() and two.is_dir() and unrelated.is_dir() and keep.is_file()
+    assert not json.loads(invoke(cwd, "scratch", "clean", a["token"]).stdout)["removed"]
+    program = ("import os,pathlib,sys,tempfile; path=pathlib.Path(os.environ['LOOMHARNESS_SCRATCH']);"
+               " assert pathlib.Path(tempfile.gettempdir())==path; (path/'output.tmp').touch(); print(path); sys.exit(7)")
+    command = invoke(cwd, "scratch", "run", "--", sys.executable, "-c", program)
+    assert command.returncode == 7, command
+    used = Path(command.stdout.strip())
+    assert used.parent == two.parent and not used.exists() and two.is_dir()
+
+
 def verify_audit(cwd):
     home = cwd / "home"
     home.mkdir()
@@ -246,10 +279,11 @@ if __name__ == "__main__":
     with temporary_profile() as cwd:
         subprocess.run(["git", "init", "-q"], cwd=cwd, check=True)
         verify_run(cwd)
+        verify_scratch(cwd)
         verify_background(cwd)
         if shutil.which("codex"):
             verify_audit(cwd)
         else:
             print("SKIP: native instruction audit (Codex CLI unavailable)")
         verify_map(cwd)
-    print("PASS: summaries and raw evidence, instruction layers and MCP, ranked source locations")
+    print("PASS: summaries and raw evidence, scratch isolation and cleanup, instruction layers and MCP, ranked source locations")

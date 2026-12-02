@@ -87,6 +87,7 @@ def verify_candidate(db, root, ref, artifact):
     if artifact:
         path = (root / artifact).resolve(strict=True)
         check(path.is_relative_to(root) and path.is_file(), "use a regular candidate file inside the project")
+        check(not hk.load("scratch")["is_temporary"](path), "save the candidate outside .loomharness/tmp")
         check(ref == hk.load("harness")["cached_digest"](path), "candidate file differs from submitted SHA-256")
         return str(path.relative_to(root))
     policy = git_choice(db)
